@@ -117,13 +117,13 @@ export const appSettings = pgTable(
     preferredStartTime: time("preferred_start_time")
       .notNull()
       .default("09:00:00"),
-    preferredEndTime: time("preferred_end_time").notNull().default("18:00:00"),
+    preferredEndTime: time("preferred_end_time").notNull().default("23:00:00"),
     dailyTargetDuration: integer("daily_target_duration")
       .notNull()
       .default(240), // minutes
     defaultBreakDuration: integer("default_break_duration")
       .notNull()
-      .default(15), // minutes
+      .default(30), // minutes
     focusBlockDuration: integer("focus_block_duration").notNull().default(50), // minutes
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
