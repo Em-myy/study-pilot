@@ -49,3 +49,55 @@ export const MODULE_STATUS_LABELS: Record<ModuleStatus, string> = {
   in_progress: "In progress",
   completed: "Completed",
 };
+
+export type ActivityType =
+  | "online_course"
+  | "reading"
+  | "documentation"
+  | "research_paper"
+  | "practical_exercise"
+  | "project"
+  | "break";
+
+export type ActivityStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "skipped"
+  | "postponed";
+
+export const ACTIVITY_TYPE_LABELS: Record<ActivityType, string> = {
+  online_course: "Online Course",
+  reading: "Reading",
+  documentation: "Documentation",
+  research_paper: "Research Paper",
+  practical_exercise: "Practice",
+  project: "Project",
+  break: "Break",
+};
+
+export const ACTIVITY_STATUS_STYLES: Record<
+  ActivityStatus,
+  { label: string; className: string }
+> = {
+  pending: {
+    label: "Pending",
+    className: "bg-slate-100 text-slate-700 hover:bg-slate-100",
+  },
+  in_progress: {
+    label: "In Progress",
+    className: "bg-blue-100 text-blue-700 hover:bg-blue-100",
+  },
+  completed: {
+    label: "Completed",
+    className: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+  },
+  skipped: {
+    label: "Skipped",
+    className: "bg-zinc-200 text-zinc-700 hover:bg-zinc-200",
+  },
+  postponed: {
+    label: "Postponed",
+    className: "bg-amber-100 text-amber-800 hover:bg-amber-100",
+  },
+};
