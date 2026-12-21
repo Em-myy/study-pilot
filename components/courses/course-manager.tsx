@@ -12,7 +12,7 @@ import {
   type Priority,
   PRIORITY_STYLES,
 } from "@/lib/format";
-import { AlertModal, ConfirmDialog } from "@/components/confirm-dialog";
+import { AlertModal, ConfirmDialog } from "@/components/layout/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {

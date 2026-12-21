@@ -51,7 +51,7 @@ import {
   SelectValue,
 } from "../ui/select";
 import { Textarea } from "../ui/textarea";
-import { AlertModal, ConfirmDialog } from "../confirm-dialog";
+import { AlertModal, ConfirmDialog } from "../layout/confirm-dialog";
 import { cn } from "cn";
 
 export interface ModuleItem {
