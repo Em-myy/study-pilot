@@ -93,3 +93,73 @@ export const appSettingsSchema = z
     message: "Preferred end time must be after start time.",
     path: ["preferredEndTime"],
   });
+
+export const activityTypeSchema = z.enum([
+  "online_course",
+  "reading",
+  "documentation",
+  "research_paper",
+  "practical_exercise",
+  "project",
+  "break",
+]);
+
+export const scheduledActivityStatusSchema = z.enum([
+  "pending",
+  "in_progress",
+  "completed",
+  "skipped",
+  "postponed",
+]);
+
+export const plannerQueryDateSchema = dateStringSchema;
+
+export const generateDailyPlanSchema = z
+  .object({
+    planDate: dateStringSchema,
+    availableStartTime: timeStringSchema.transform(normalizeTimeForDb),
+    availableEndTime: timeStringSchema.transform(normalizeTimeForDb),
+    targetDuration: z.coerce.number().int().min(15).max(960),
+    focusBlockDuration: z.coerce.number().int().min(15).max(180).optional(),
+    defaultBreakDuration: z.coerce.number().int().min(0).max(180).optional(),
+    replaceExisting: z.boolean().optional().default(false),
+  })
+  .refine((v) => v.availableEndTime > v.availableStartTime, {
+    message: "End time must be after start time.",
+    path: ["availableEndTime"],
+  });
+
+export const createScheduledActivitySchema = z
+  .object({
+    dailyPlanId: uuidSchema.optional(),
+    planDate: dateStringSchema,
+    courseId: uuidSchema.nullable().optional(),
+    moduleId: uuidSchema.nullable().optional(),
+    title: z
+      .string()
+      .trim()
+      .min(2, "Title must be at least 2 characters.")
+      .max(200),
+    activityType: activityTypeSchema,
+    startTime: timeStringSchema.transform(normalizeTimeForDb),
+    endTime: timeStringSchema.transform(normalizeTimeForDb),
+    priority: prioritySchema.default("medium"),
+  })
+  .refine((v) => v.endTime > v.startTime, {
+    message: "End time must be after start time.",
+    path: ["endTime"],
+  });
+
+export const updateScheduledActivitySchema = z
+  .object({
+    title: z.string().trim().min(2).max(200).optional(),
+    activityType: activityTypeSchema.optional(),
+    startTime: timeStringSchema.transform(normalizeTimeForDb).optional(),
+    endTime: timeStringSchema.transform(normalizeTimeForDb).optional(),
+    priority: prioritySchema.optional(),
+    status: scheduledActivityStatusSchema.optional(),
+  })
+  .refine((v) => !v.startTime || !v.endTime || v.endTime > v.startTime, {
+    message: "End time must be after start time.",
+    path: ["endTime"],
+  });
