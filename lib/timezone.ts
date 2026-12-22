@@ -1,6 +1,6 @@
 import { TZDate } from "@date-fns/tz";
 import { format } from "date-fns";
-import type { ActivityType } from "./scheduler/engine";
+import { ActivityType } from "./format";
 
 const getTimeZoneOffsetMinutes = (date: Date, timeZone: string): number => {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -34,11 +34,11 @@ const getTimeZoneOffsetMinutes = (date: Date, timeZone: string): number => {
 };
 
 /** Converts YYYY-MM-DD + HH:mm(:ss) in an IANA timezone to a UTC Date. */
-export function combineDateAndTime(
+export const combineDateAndTime = (
   dateStr: string,
   timeStr: string,
   timeZone: string,
-): Date {
+): Date => {
   const [year, month, day] = dateStr.split("-").map(Number);
   const [hour = 0, minute = 0, second = 0] = timeStr.split(":").map(Number);
 
@@ -48,7 +48,7 @@ export function combineDateAndTime(
   // Refine once for DST transition boundaries
   const secondOffset = getTimeZoneOffsetMinutes(new Date(candidate), timeZone);
   return new Date(wallAsUtcMs - secondOffset * 60_000);
-}
+};
 
 export const getTodayInTimeZone = (
   timeZone: string,
