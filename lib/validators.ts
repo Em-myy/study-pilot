@@ -163,3 +163,62 @@ export const updateScheduledActivitySchema = z
     message: "End time must be after start time.",
     path: ["endTime"],
   });
+
+export const studyActivityTypeSchema = activityTypeSchema.exclude(["break"]);
+
+export const breakStatusSchema = z.enum([
+  "pending",
+  "approved",
+  "active",
+  "completed",
+  "cancelled",
+]);
+
+export const startSessionSchema = z.object({
+  scheduledActivityId: uuidSchema.nullable().optional(),
+  courseId: uuidSchema.nullable().optional(),
+  activityType: studyActivityTypeSchema,
+});
+
+export const sessionActionSchema = z.object({
+  action: z.enum(["pause", "resume", "stop", "cancel"]),
+  markActivityCompleted: z.boolean().optional(),
+});
+
+export const createBreakSchema = z
+  .object({
+    planDate: dateStringSchema,
+    startTime: timeStringSchema.transform(normalizeTimeForDb),
+    endTime: timeStringSchema.transform(normalizeTimeForDb),
+    reason: z.string().trim().max(300).nullable().optional(),
+    status: z.enum(["pending", "approved"]).optional().default("pending"),
+  })
+  .refine((v) => v.endTime > v.startTime, {
+    message: "Break end time must be after start time.",
+    path: ["endTime"],
+  });
+
+export const updateBreakSchema = z
+  .object({
+    startTime: timeStringSchema.transform(normalizeTimeForDb).optional(),
+    endTime: timeStringSchema.transform(normalizeTimeForDb).optional(),
+    reason: z.string().trim().max(300).nullable().optional(),
+    status: breakStatusSchema.optional(),
+  })
+  .refine((v) => !v.startTime || !v.endTime || v.endTime > v.startTime, {
+    message: "Break end time must be after start time.",
+    path: ["endTime"],
+  });
+
+export const breakRescheduleSchema = z
+  .object({
+    planDate: dateStringSchema,
+    startTime: timeStringSchema.transform(normalizeTimeForDb),
+    endTime: timeStringSchema.transform(normalizeTimeForDb),
+    reason: z.string().trim().max(300).nullable().optional(),
+    breakRequestId: uuidSchema.nullable().optional(),
+  })
+  .refine((v) => v.endTime > v.startTime, {
+    message: "Break end time must be after start time.",
+    path: ["endTime"],
+  });
