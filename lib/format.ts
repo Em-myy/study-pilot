@@ -101,3 +101,80 @@ export const ACTIVITY_STATUS_STYLES: Record<
     className: "bg-amber-100 text-amber-800 hover:bg-amber-100",
   },
 };
+
+export type SessionStatus = "running" | "paused" | "completed" | "cancelled";
+
+export type BreakStatus =
+  | "pending"
+  | "approved"
+  | "active"
+  | "completed"
+  | "cancelled";
+
+export const STUDY_ACTIVITY_OPTIONS: Array<{
+  value: Exclude<ActivityType, "break">;
+  label: string;
+}> = [
+  { value: "online_course", label: "Online Course" },
+  { value: "reading", label: "Reading" },
+  { value: "documentation", label: "Documentation" },
+  { value: "research_paper", label: "Research Paper" },
+  { value: "practical_exercise", label: "Practice" },
+  { value: "project", label: "Project" },
+];
+
+export const formatClockSeconds = (totalSeconds: number): string => {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  return [hours, mins, secs].map((n) => String(n).padStart(2, "0")).join(":");
+};
+
+export const SESSION_STATUS_STYLES: Record<
+  SessionStatus,
+  { label: string; className: string }
+> = {
+  running: {
+    label: "Running",
+    className: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+  },
+  paused: {
+    label: "Paused",
+    className: "bg-amber-100 text-amber-800 hover:bg-amber-100",
+  },
+  completed: {
+    label: "Completed",
+    className: "bg-blue-100 text-blue-700 hover:bg-blue-100",
+  },
+  cancelled: {
+    label: "Cancelled",
+    className: "bg-zinc-200 text-zinc-700 hover:bg-zinc-200",
+  },
+};
+
+export const BREAK_STATUS_STYLES: Record<
+  BreakStatus,
+  { label: string; className: string }
+> = {
+  pending: {
+    label: "Pending",
+    className: "bg-amber-100 text-amber-800 hover:bg-amber-100",
+  },
+  approved: {
+    label: "Approved",
+    className: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+  },
+  active: {
+    label: "Active",
+    className: "bg-blue-100 text-blue-700 hover:bg-blue-100",
+  },
+  completed: {
+    label: "Completed",
+    className: "bg-slate-100 text-slate-700 hover:bg-slate-100",
+  },
+  cancelled: {
+    label: "Cancelled",
+    className: "bg-zinc-200 text-zinc-700 hover:bg-zinc-200",
+  },
+};
