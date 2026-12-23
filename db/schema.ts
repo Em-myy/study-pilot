@@ -339,14 +339,32 @@ export const learningGoals = pgTable(
   "learning_goals",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+
     courseId: uuid("course_id").references(() => courses.id, {
       onDelete: "set null",
     }),
+
+    title: text("title").notNull(),
+
     goalType: goalTypeEnum("goal_type").notNull(),
-    targetDuration: integer("target_duration").notNull(), // minutes
+
+    description: text("description"),
+
+    targetDuration: integer("target_duration").notNull(),
+
     startDate: date("start_date").notNull(),
+
     endDate: date("end_date").notNull(),
+
     status: goalStatusEnum("status").notNull().default("active"),
+
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (table) => [
     index("learning_goals_dates_idx").on(table.startDate, table.endDate),
@@ -465,3 +483,10 @@ export const scheduleRevisionsRelations = relations(
     }),
   }),
 );
+
+export const goalPeriodTypeEnum = pgEnum("goal_period_type", [
+  "daily",
+  "weekly",
+  "monthly",
+  "custom",
+]);
