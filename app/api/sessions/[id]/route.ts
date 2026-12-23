@@ -8,7 +8,7 @@ import {
   buildResumePatch,
   buildStopPatch,
   computeElapsedSeconds,
-} from "@/lib/timer";
+} from "@/lib/domain/timer";
 import {
   sessionActionSchema,
   uuidSchema,

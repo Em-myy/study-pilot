@@ -8,7 +8,7 @@ import {
   scheduledActivities,
 } from "@/db/schema";
 import { intervalsOverlap, serializeActivity } from "@/lib/planner";
-import { getAppSettings } from "@/lib/settings";
+import { getAppSettings } from "@/lib/queries/settings";
 import { combineDateAndTime, formatTimeInZone } from "@/lib/timezone";
 import {
   createScheduledActivitySchema,

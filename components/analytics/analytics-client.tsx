@@ -25,7 +25,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { AnalyticsPageData } from "@/lib/analytics";
+import type { AnalyticsPageData } from "@/lib/queries/analytics";
 import { type AnalyticsRange, shiftAnchorDate } from "@/lib/analytics-math";
 import { api, getApiErrorMessage } from "@/lib/api";
 import {

@@ -14,8 +14,8 @@ import {
   generateDailySchedule,
   type SchedulableActivity,
   type TimeInterval,
-} from "@/lib/scheduler/engine";
-import { getAppSettings } from "@/lib/settings";
+} from "@/lib/domain/scheduler";
+import { getAppSettings } from "@/lib/queries/settings";
 import {
   combineDateAndTime,
   deadlineToUtcEndOfDay,

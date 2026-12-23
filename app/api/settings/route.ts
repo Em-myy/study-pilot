@@ -1,8 +1,12 @@
 import { connection, NextResponse } from "next/server";
 import { db } from "@/db";
 import { appSettings } from "@/db/schema";
-import { getAppSettings } from "@/lib/settings";
-import { appSettingsSchema, zodErrorMessage } from "@/lib/validators";
+import { getAppSettings } from "@/lib/queries/settings";
+import {
+  appSettingsSchema,
+  normalizeTimeForDb,
+  zodErrorMessage,
+} from "@/lib/validators";
 
 export const GET = async () => {
   await connection();
@@ -26,19 +30,23 @@ export const PATCH = async (req: Request) => {
     );
   }
 
+  const input = parsed.data;
+  const values = {
+    timezone: input.timezone,
+    preferredStartTime: normalizeTimeForDb(input.preferredStartTime),
+    preferredEndTime: normalizeTimeForDb(input.preferredEndTime),
+    dailyTargetDuration: input.dailyTargetDuration,
+    defaultBreakDuration: input.defaultBreakDuration,
+    focusBlockDuration: input.focusBlockDuration,
+    updatedAt: new Date(),
+  };
+
   const [saved] = await db
     .insert(appSettings)
-    .values({
-      id: 1,
-      ...parsed.data,
-      updatedAt: new Date(),
-    })
+    .values({ id: 1, ...values })
     .onConflictDoUpdate({
       target: appSettings.id,
-      set: {
-        ...parsed.data,
-        updatedAt: new Date(),
-      },
+      set: values,
     })
     .returning();
 
