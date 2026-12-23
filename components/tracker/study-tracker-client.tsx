@@ -21,7 +21,7 @@ import {
   STUDY_ACTIVITY_OPTIONS,
 } from "@/lib/format";
 import type { StudySessionDTO, TrackerInitialData } from "@/lib/sessions";
-import { computeElapsedSeconds } from "@/lib/timer";
+import { computeElapsedSeconds } from "@/lib/domain/timer";
 import { formatTimeInZone } from "@/lib/timezone";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

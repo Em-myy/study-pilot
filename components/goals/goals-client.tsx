@@ -20,7 +20,7 @@ import {
   type GoalStatus,
   type GoalType,
 } from "@/lib/format";
-import type { GoalDTO, GoalsPageData } from "@/lib/goals";
+import type { GoalDTO, GoalsPageData } from "@/lib/queries/goals";
 import { formatDisplayDate } from "@/lib/timezone";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
