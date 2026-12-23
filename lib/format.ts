@@ -178,3 +178,57 @@ export const BREAK_STATUS_STYLES: Record<
     className: "bg-zinc-200 text-zinc-700 hover:bg-zinc-200",
   },
 };
+
+export type GoalType = "daily" | "weekly" | "course_milestone";
+export type GoalStatus = "active" | "achieved" | "missed" | "cancelled";
+
+export const GOAL_TYPE_LABELS: Record<GoalType, string> = {
+  daily: "Daily",
+  weekly: "Weekly",
+  course_milestone: "Course Milestone",
+};
+
+export const GOAL_STATUS_STYLES: Record<
+  GoalStatus,
+  { label: string; className: string }
+> = {
+  active: {
+    label: "Active",
+    className: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+  },
+  achieved: {
+    label: "Achieved",
+    className: "bg-blue-100 text-blue-700 hover:bg-blue-100",
+  },
+  missed: {
+    label: "Missed",
+    className: "bg-rose-100 text-rose-700 hover:bg-rose-100",
+  },
+  cancelled: {
+    label: "Cancelled",
+    className: "bg-zinc-200 text-zinc-700 hover:bg-zinc-200",
+  },
+};
+
+export function formatGoalDisplayName(
+  goalType: GoalType,
+  courseName: string | null,
+): string {
+  const base = GOAL_TYPE_LABELS[goalType];
+  if (courseName) {
+    return `${base} · ${courseName}`;
+  }
+  return goalType === "course_milestone"
+    ? "Course Milestone"
+    : `${base} Study Goal`;
+}
+
+export const CHART_COLORS = [
+  "#2563eb",
+  "#10b981",
+  "#f59e0b",
+  "#8b5cf6",
+  "#ec4899",
+  "#06b6d4",
+  "#64748b",
+] as const;
