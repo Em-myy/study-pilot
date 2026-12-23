@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { getGoalsPageData } from "@/lib/goals";
+import { getGoalsPageData } from "@/lib/queries/goals";
 import GoalsClient from "@/components/goals/goals-client";
 
 const GoalsContent = async () => {

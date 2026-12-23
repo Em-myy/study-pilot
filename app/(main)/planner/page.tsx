@@ -1,6 +1,6 @@
 import PlannerClient from "@/components/planner/planner-client";
 import { getPlannerData } from "@/lib/planner";
-import { getAppSettings } from "@/lib/settings";
+import { getAppSettings } from "@/lib/queries/settings";
 import { getTodayInTimeZone, getWeekDates } from "@/lib/timezone";
 import { connection } from "next/server";
 import { Suspense } from "react";

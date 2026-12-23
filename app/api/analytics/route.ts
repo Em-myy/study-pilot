@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server";
-import { getAnalyticsData } from "@/lib/analytics";
+import { getAnalyticsData } from "@/lib/queries/analytics";
 import { analyticsRangeSchema, dateStringSchema } from "@/lib/validators";
 
 export const GET = async (req: Request) => {
