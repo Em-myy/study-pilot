@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { courses, learningGoals } from "@/db/schema";
-import { getGoalsWithProgress } from "@/lib/goals";
+import { getGoalsWithProgress } from "@/lib/queries/goals";
 import {
   updateGoalSchema,
   uuidSchema,

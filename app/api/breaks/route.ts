@@ -3,7 +3,7 @@ import { connection, NextResponse } from "next/server";
 import { db } from "@/db";
 import { breakRequests, dailyPlans } from "@/db/schema";
 import { getBreaksPageData, serializeBreakRow } from "@/lib/breaks";
-import { getAppSettings } from "@/lib/settings";
+import { getAppSettings } from "@/lib/queries/settings";
 import { combineDateAndTime, getTodayInTimeZone } from "@/lib/timezone";
 import {
   createBreakSchema,

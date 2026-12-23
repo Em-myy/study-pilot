@@ -4,8 +4,8 @@ import { db } from "@/db";
 import { courses, learningGoals } from "@/db/schema";
 import { addDaysToDateKey, getRangeBounds } from "@/lib/analytics-math";
 import { formatGoalDisplayName } from "@/lib/format";
-import { getGoalsPageData, getGoalsWithProgress } from "@/lib/goals";
-import { getAppSettings } from "@/lib/settings";
+import { getGoalsPageData, getGoalsWithProgress } from "@/lib/queries/goals";
+import { getAppSettings } from "@/lib/queries/settings";
 import { getTodayInTimeZone } from "@/lib/timezone";
 import { createGoalSchema, zodErrorMessage } from "@/lib/validators";
 
