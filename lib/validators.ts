@@ -16,7 +16,7 @@ export const moduleStatusSchema = z.enum([
   "completed",
 ]);
 
-const dateStringSchema = z
+export const dateStringSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD format.");
 
@@ -221,4 +221,47 @@ export const breakRescheduleSchema = z
   .refine((v) => v.endTime > v.startTime, {
     message: "Break end time must be after start time.",
     path: ["endTime"],
+  });
+
+export const analyticsRangeSchema = z.enum(["daily", "weekly", "monthly"]);
+
+export const goalTypeSchema = z.enum(["daily", "weekly", "course_milestone"]);
+
+export const goalStatusSchema = z.enum([
+  "active",
+  "achieved",
+  "missed",
+  "cancelled",
+]);
+
+export const createGoalSchema = z
+  .object({
+    courseId: uuidSchema.nullable().optional(),
+    goalType: goalTypeSchema,
+    targetDuration: z
+      .number()
+      .int()
+      .min(15, "Target must be at least 15 minutes.")
+      .max(60_000, "Target cannot exceed 1,000 hours."),
+    startDate: dateStringSchema.nullable().optional(),
+    endDate: dateStringSchema.nullable().optional(),
+    status: goalStatusSchema.optional().default("active"),
+  })
+  .refine((v) => !v.startDate || !v.endDate || v.endDate >= v.startDate, {
+    message: "End date must be on or after start date.",
+    path: ["endDate"],
+  });
+
+export const updateGoalSchema = z
+  .object({
+    courseId: uuidSchema.nullable().optional(),
+    goalType: goalTypeSchema.optional(),
+    targetDuration: z.number().int().min(15).max(60_000).optional(),
+    startDate: dateStringSchema.nullable().optional(),
+    endDate: dateStringSchema.nullable().optional(),
+    status: goalStatusSchema.optional(),
+  })
+  .refine((v) => !v.startDate || !v.endDate || v.endDate >= v.startDate, {
+    message: "End date must be on or after start date.",
+    path: ["endDate"],
   });
