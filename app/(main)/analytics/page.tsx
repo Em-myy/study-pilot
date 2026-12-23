@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { getAnalyticsData } from "@/lib/analytics";
+import { getAnalyticsData } from "@/lib/queries/analytics";
 import { analyticsRangeSchema } from "@/lib/validators";
 import AnalyticsClient from "@/components/analytics/analytics-client";
 

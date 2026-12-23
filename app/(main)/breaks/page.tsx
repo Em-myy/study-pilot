@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { getBreaksPageData } from "@/lib/breaks";
-import { getAppSettings } from "@/lib/settings";
+import { getAppSettings } from "@/lib/queries/settings";
 import { getTodayInTimeZone } from "@/lib/timezone";
 import BreaksClient from "@/components/breaks/breaks-client";
 
