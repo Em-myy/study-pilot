@@ -8,9 +8,12 @@ import {
   scheduledActivities,
   scheduleRevisions,
 } from "@/db/schema";
-import { computeBreakReschedule, serializeBreakRow } from "@/lib/breaks";
-import { toSnapshotItem } from "@/lib/planner";
 import { breakRescheduleSchema, zodErrorMessage } from "@/lib/validators";
+import {
+  computeBreakReschedule,
+  serializeBreakRow,
+} from "@/lib/queries/breaks";
+import { toSnapshotItem } from "@/lib/queries/planner";
 
 export const POST = async (req: Request) => {
   let body: unknown;

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { computeBreakReschedule } from "@/lib/breaks";
 import { breakRescheduleSchema, zodErrorMessage } from "@/lib/validators";
+import { computeBreakReschedule } from "@/lib/queries/breaks";
 
 export const POST = async (req: Request) => {
   let body: unknown;

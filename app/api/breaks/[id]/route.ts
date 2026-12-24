@@ -2,13 +2,13 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { breakRequests, dailyPlans } from "@/db/schema";
-import { serializeBreakRow } from "@/lib/breaks";
 import { combineDateAndTime } from "@/lib/timezone";
 import {
   updateBreakSchema,
   uuidSchema,
   zodErrorMessage,
 } from "@/lib/validators";
+import { serializeBreakRow } from "@/lib/queries/breaks";
 
 type RouteContext = { params: Promise<{ id: string }> };
 

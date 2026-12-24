@@ -2,12 +2,12 @@ import { eq } from "drizzle-orm";
 import { connection, NextResponse } from "next/server";
 import { db } from "@/db";
 import { courses, learningGoals } from "@/db/schema";
-import { addDaysToDateKey, getRangeBounds } from "@/lib/analytics-math";
 import { formatGoalDisplayName } from "@/lib/format";
 import { getGoalsPageData, getGoalsWithProgress } from "@/lib/queries/goals";
 import { getAppSettings } from "@/lib/queries/settings";
 import { getTodayInTimeZone } from "@/lib/timezone";
 import { createGoalSchema, zodErrorMessage } from "@/lib/validators";
+import { addDaysToDateKey, getRangeBounds } from "@/lib/domain/analytics-math";
 
 export const GET = async () => {
   await connection();
