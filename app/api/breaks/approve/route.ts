@@ -14,6 +14,7 @@ import {
   serializeBreakRow,
 } from "@/lib/queries/breaks";
 import { toSnapshotItem } from "@/lib/queries/planner";
+import { syncPlanNotifications } from "@/lib/queries/notifications";
 
 export const POST = async (req: Request) => {
   let body: unknown;
@@ -200,6 +201,7 @@ export const POST = async (req: Request) => {
 
     return {
       status: 200 as const,
+      dailyPlanId: plan.id,
       revisionNumber,
       breakRequest: serializeBreakRow(savedBreak, plan.planDate, plan.timezone),
       deferred: preview.deferred,
@@ -212,6 +214,12 @@ export const POST = async (req: Request) => {
       { error: outcome.error },
       { status: outcome.status },
     );
+  }
+
+  try {
+    await syncPlanNotifications(outcome.dailyPlanId);
+  } catch (err) {
+    console.error("Failed to sync break notifications:", err);
   }
 
   return NextResponse.json(outcome);
