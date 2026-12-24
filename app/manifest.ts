@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "StudyPilot",
-    short_name: "StudyPilot",
+    name: "Study Pilot",
+    short_name: "Study Pilot",
     description:
       "Intelligent study planning, server-timestamped time tracking, and learning analytics.",
     start_url: "/dashboard",
