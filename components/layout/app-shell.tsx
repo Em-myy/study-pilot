@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -71,7 +71,7 @@ const isActivePath = (pathname: string, href: string): boolean => {
   return pathname === href || pathname.startsWith(`${href}/`);
 };
 
-export const AppShell = ({ children }: { children: React.ReactNode }) => {
+const AppShellContent = ({ children }: { children: React.ReactNode }) => {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -214,5 +214,12 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
         </button>
       </nav>
     </div>
+  );
+};
+export const AppShell = ({ children }: { children: React.ReactNode }) => {
+  return (
+    <Suspense fallback={<div />}>
+      <AppShellContent>{children}</AppShellContent>
+    </Suspense>
   );
 };

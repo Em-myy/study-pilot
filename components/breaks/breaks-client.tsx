@@ -15,12 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, getApiErrorMessage } from "@/lib/api";
-import type {
-  BreakPreviewResult,
-  BreakRequestDTO,
-  BreaksPageData,
-  RevisionDTO,
-} from "@/lib/breaks";
+
 import {
   ACTIVITY_STATUS_STYLES,
   ACTIVITY_TYPE_LABELS,
@@ -50,6 +45,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "cn";
 import { AlertModal, ConfirmDialog } from "../layout/confirm-dialog";
+import {
+  BreakPreviewResult,
+  BreakRequestDTO,
+  BreaksPageData,
+  RevisionDTO,
+} from "@/lib/queries/breaks";
 
 const addMinutesToHHMM = (time: string, delta: number): string => {
   const [h, m] = time.slice(0, 5).split(":").map(Number);

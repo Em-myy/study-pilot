@@ -11,11 +11,7 @@ import {
   Priority,
   PRIORITY_STYLES,
 } from "@/lib/format";
-import {
-  PlannerActivityDTO,
-  PlannerDataPayload,
-  PlannerPlanDTO,
-} from "@/lib/planner";
+
 import {
   formatDisplayDate,
   getTodayInTimeZone,
@@ -67,6 +63,11 @@ import {
   SelectValue,
 } from "../ui/select";
 import { AlertModal, ConfirmDialog } from "../layout/confirm-dialog";
+import {
+  PlannerActivityDTO,
+  PlannerDataPayload,
+  PlannerPlanDTO,
+} from "@/lib/queries/planner";
 
 interface DeferredItem {
   id: string;

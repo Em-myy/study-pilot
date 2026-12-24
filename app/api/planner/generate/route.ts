@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import {
@@ -22,6 +22,7 @@ import {
 } from "@/lib/timezone";
 import { generateDailyPlanSchema, zodErrorMessage } from "@/lib/validators";
 import { toSnapshotItem } from "@/lib/queries/planner";
+import { syncPlanNotifications } from "@/lib/queries/notifications";
 
 export const POST = async (req: Request) => {
   let body: unknown;
@@ -315,6 +316,12 @@ export const POST = async (req: Request) => {
       },
       { status: 409 },
     );
+  }
+
+  try {
+    await syncPlanNotifications(outcome.plan.id);
+  } catch (err) {
+    console.error("Failed to sync planner notifications:", err);
   }
 
   return NextResponse.json(outcome, { status: 201 });
