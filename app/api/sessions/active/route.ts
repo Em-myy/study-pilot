@@ -1,5 +1,5 @@
+import { getActiveSessionRow, serializeSessions } from "@/lib/queries/sessions";
 import { connection, NextResponse } from "next/server";
-import { getActiveSessionRow, serializeSessions } from "@/lib/sessions";
 
 export const GET = async () => {
   await connection();

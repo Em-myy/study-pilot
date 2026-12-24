@@ -2,8 +2,8 @@ import { desc, eq } from "drizzle-orm";
 import { connection, NextResponse } from "next/server";
 import { db } from "@/db";
 import { courses, scheduledActivities, studySessions } from "@/db/schema";
-import { isPgUniqueViolation, serializeSessions } from "@/lib/sessions";
 import { startSessionSchema, zodErrorMessage } from "@/lib/validators";
+import { isPgUniqueViolation, serializeSessions } from "@/lib/queries/sessions";
 
 export const GET = async () => {
   await connection();

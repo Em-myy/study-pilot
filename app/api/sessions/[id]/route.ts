@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { scheduledActivities, studySessions } from "@/db/schema";
-import { serializeSessions } from "@/lib/sessions";
 import {
   buildPausePatch,
   buildResumePatch,
@@ -14,6 +13,7 @@ import {
   uuidSchema,
   zodErrorMessage,
 } from "@/lib/validators";
+import { serializeSessions } from "@/lib/queries/sessions";
 
 type RouteContext = { params: Promise<{ id: string }> };
 

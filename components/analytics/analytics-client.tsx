@@ -26,7 +26,6 @@ import {
   YAxis,
 } from "recharts";
 import type { AnalyticsPageData } from "@/lib/queries/analytics";
-import { type AnalyticsRange, shiftAnchorDate } from "@/lib/analytics-math";
 import { api, getApiErrorMessage } from "@/lib/api";
 import {
   ACTIVITY_TYPE_LABELS,
@@ -46,6 +45,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { cn } from "cn";
 import { AlertModal } from "../layout/confirm-dialog";
+import { AnalyticsRange, shiftAnchorDate } from "@/lib/domain/analytics-math";
 
 const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string }> = [
   { value: "daily", label: "Daily" },
