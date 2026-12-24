@@ -4,16 +4,16 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "StudyPilot",
-    template: "%s · StudyPilot",
+    default: "Study Pilot",
+    template: "%s · Study Pilot",
   },
   description:
     "Intelligent study planning, server-timestamped time tracking, and learning analytics.",
-  applicationName: "StudyPilot",
+  applicationName: "Study Pilot",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "StudyPilot",
+    title: "Study Pilot",
   },
   formatDetection: {
     telephone: false,
