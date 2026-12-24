@@ -20,7 +20,6 @@ import {
   SESSION_STATUS_STYLES,
   STUDY_ACTIVITY_OPTIONS,
 } from "@/lib/format";
-import type { StudySessionDTO, TrackerInitialData } from "@/lib/sessions";
 import { computeElapsedSeconds } from "@/lib/domain/timer";
 import { formatTimeInZone } from "@/lib/timezone";
 import { Badge } from "@/components/ui/badge";
@@ -41,6 +40,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AlertModal, ConfirmDialog } from "../layout/confirm-dialog";
+import { StudySessionDTO, TrackerInitialData } from "@/lib/queries/sessions";
 
 type StudyActivityType = Exclude<ActivityType, "break">;
 

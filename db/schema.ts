@@ -490,3 +490,83 @@ export const goalPeriodTypeEnum = pgEnum("goal_period_type", [
   "monthly",
   "custom",
 ]);
+
+export interface ExpoReceiptRef {
+  receiptId: string;
+  subscriptionId: string;
+}
+
+export const pushChannelEnum = pgEnum("push_channel", ["web_push", "expo"]);
+
+export const notificationTypeEnum = pgEnum("notification_type", [
+  "study_block_reminder",
+  "break_ending",
+  "daily_digest",
+  "goal_reminder",
+  "custom",
+]);
+
+export const scheduledNotificationStatusEnum = pgEnum(
+  "scheduled_notification_status",
+  ["pending", "processing", "sent", "failed", "cancelled"],
+);
+
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    channel: pushChannelEnum("channel").notNull(),
+    platform: text("platform").notNull(), // "web" | "ios" | "android"
+    // web_push: subscription.endpoint | expo: ExponentPushToken[...]
+    target: text("target").notNull().unique(),
+    // Required for web_push, null for expo
+    p256dh: text("p256dh"),
+    auth: text("auth"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [index("push_subscriptions_channel_idx").on(table.channel)],
+);
+
+export const scheduledNotifications = pgTable(
+  "scheduled_notifications",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    type: notificationTypeEnum("type").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    targetUrl: text("target_url").notNull().default("/dashboard"),
+    scheduledFor: timestamp("scheduled_for", { withTimezone: true }).notNull(),
+    status: scheduledNotificationStatusEnum("status")
+      .notNull()
+      .default("pending"),
+    // Prevents duplicate alerts when daily plans are regenerated or crons overlap
+    dedupeKey: text("dedupe_key").notNull().unique(),
+    attempts: integer("attempts").notNull().default(0),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    // Tracks Expo ticket receipt IDs so dead tokens are pruned on subsequent runs
+    expoReceiptRefs: jsonb("expo_receipt_refs").$type<ExpoReceiptRef[]>(),
+    receiptsCheckedAt: timestamp("receipts_checked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("scheduled_notifications_due_idx").on(
+      table.status,
+      table.scheduledFor,
+    ),
+    index("scheduled_notifications_receipts_idx").on(
+      table.status,
+      table.receiptsCheckedAt,
+    ),
+  ],
+);

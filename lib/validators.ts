@@ -265,3 +265,30 @@ export const updateGoalSchema = z
     message: "End date must be on or after start date.",
     path: ["endDate"],
   });
+
+export const subscribePushSchema = z.discriminatedUnion("channel", [
+  z.object({
+    channel: z.literal("web_push"),
+    platform: z.enum(["web", "ios", "android"]).default("web"),
+    target: z
+      .url("Push endpoint must be a valid URL.")
+      .refine(
+        (url) =>
+          url.startsWith("https://") || url.startsWith("http://localhost"),
+        "Push endpoint must use HTTPS.",
+      ),
+    p256dh: z.string().min(1, "Missing p256dh encryption key."),
+    auth: z.string().min(1, "Missing auth secret."),
+  }),
+  z.object({
+    channel: z.literal("expo"),
+    platform: z.enum(["ios", "android"]),
+    target: z.string().min(1, "Missing Expo push token."),
+    p256dh: z.string().nullable().optional(),
+    auth: z.string().nullable().optional(),
+  }),
+]);
+
+export const unsubscribePushSchema = z.object({
+  target: z.string().min(1, "Missing subscription target."),
+});
