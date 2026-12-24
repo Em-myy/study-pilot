@@ -7,13 +7,13 @@ import {
   dailyPlans,
   scheduledActivities,
 } from "@/db/schema";
-import { intervalsOverlap, serializeActivity } from "@/lib/planner";
 import { combineDateAndTime, formatTimeInZone } from "@/lib/timezone";
 import {
   updateScheduledActivitySchema,
   uuidSchema,
   zodErrorMessage,
 } from "@/lib/validators";
+import { intervalsOverlap, serializeActivity } from "@/lib/queries/planner";
 
 type RouteContext = { params: Promise<{ id: string }> };
 

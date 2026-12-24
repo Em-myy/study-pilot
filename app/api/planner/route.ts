@@ -1,8 +1,8 @@
 import { connection, NextResponse } from "next/server";
-import { getPlannerData } from "@/lib/planner";
 import { getAppSettings } from "@/lib/queries/settings";
 import { getTodayInTimeZone } from "@/lib/timezone";
 import { plannerQueryDateSchema } from "@/lib/validators";
+import { getPlannerData } from "@/lib/queries/planner";
 
 const daysBetween = (start: string, end: string): number => {
   const s = new Date(`${start}T12:00:00Z`).getTime();

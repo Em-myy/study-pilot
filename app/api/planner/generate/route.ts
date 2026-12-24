@@ -9,7 +9,6 @@ import {
   scheduledActivities,
   scheduleRevisions,
 } from "@/db/schema";
-import { toSnapshotItem } from "@/lib/planner";
 import {
   generateDailySchedule,
   type SchedulableActivity,
@@ -22,6 +21,7 @@ import {
   inferActivityType,
 } from "@/lib/timezone";
 import { generateDailyPlanSchema, zodErrorMessage } from "@/lib/validators";
+import { toSnapshotItem } from "@/lib/queries/planner";
 
 export const POST = async (req: Request) => {
   let body: unknown;

@@ -7,13 +7,13 @@ import {
   dailyPlans,
   scheduledActivities,
 } from "@/db/schema";
-import { intervalsOverlap, serializeActivity } from "@/lib/planner";
 import { getAppSettings } from "@/lib/queries/settings";
 import { combineDateAndTime, formatTimeInZone } from "@/lib/timezone";
 import {
   createScheduledActivitySchema,
   zodErrorMessage,
 } from "@/lib/validators";
+import { intervalsOverlap, serializeActivity } from "@/lib/queries/planner";
 
 export const POST = async (req: Request) => {
   let body: unknown;
