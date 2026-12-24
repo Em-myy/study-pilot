@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import { connection, NextResponse } from "next/server";
 import { db } from "@/db";
 import { breakRequests, dailyPlans } from "@/db/schema";
-import { getBreaksPageData, serializeBreakRow } from "@/lib/breaks";
 import { getAppSettings } from "@/lib/queries/settings";
 import { combineDateAndTime, getTodayInTimeZone } from "@/lib/timezone";
 import {
@@ -10,6 +9,7 @@ import {
   plannerQueryDateSchema,
   zodErrorMessage,
 } from "@/lib/validators";
+import { getBreaksPageData, serializeBreakRow } from "@/lib/queries/breaks";
 
 export const GET = async (req: Request) => {
   await connection();

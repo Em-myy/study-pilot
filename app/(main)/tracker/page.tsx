@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { getTrackerInitialData } from "@/lib/sessions";
 import StudyTrackerClient from "@/components/tracker/study-tracker-client";
+import { getTrackerInitialData } from "@/lib/queries/sessions";
 
 interface TrackerPageProps {
   searchParams: Promise<{ activityId?: string }>;
