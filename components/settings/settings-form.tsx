@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Clock, Globe, RotateCcw, Save } from "lucide-react";
 import { api, getApiErrorMessage } from "@/lib/api";
@@ -132,7 +132,7 @@ const SettingsForm = ({
     setFormError(null);
   };
 
-  const handleSubmit = async (e: React.ChangeEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFormError(null);
 
