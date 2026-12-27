@@ -143,7 +143,7 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
     setFormError(null);
   };
 
-  const handlePreview = async (e: React.ChangeEvent<HTMLFormElement>) => {
+  const handlePreview = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setPreviewing(true);
     setFormError(null);
