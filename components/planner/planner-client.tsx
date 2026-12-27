@@ -367,7 +367,7 @@ const PlannerClient = ({
     setActOpen(true);
   };
 
-  const submitActivity = async (e: React.ChangeEvent<HTMLFormElement>) => {
+  const submitActivity = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setActSubmitting(true);
     setActError(null);
