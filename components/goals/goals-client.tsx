@@ -95,6 +95,14 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
     tone: "error" | "info";
   } | null>(null);
 
+  const selectedCourseLabel = useMemo(() => {
+    if (courseId === "none") return "All courses";
+    return (
+      initialData.courses.find((course) => course.id === courseId)?.name ??
+      "All courses"
+    );
+  }, [courseId, initialData.courses]);
+
   const counts = useMemo<Record<StatusFilter, number>>(() => {
     return {
       all: goals.length,
@@ -139,7 +147,7 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
     setGoals(res.data.goals);
   };
 
-  const handleSave = async (e: React.ChangeEvent<HTMLFormElement>) => {
+  const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const hoursNum = Number(targetHours || "0");
     const minsNum = Number(targetMins || "0");
@@ -248,6 +256,7 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
       setDeleting(false);
     }
   };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -436,7 +445,7 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
           if (!saving) setDialogOpen(open);
         }}
       >
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
               {editingGoal ? "Edit Learning Goal" : "New Learning Goal"}
@@ -454,14 +463,16 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
             )}
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label>Goal Type</Label>
                 <Select
                   value={goalType}
-                  onValueChange={(v) => setGoalType(v as GoalType)}
+                  onValueChange={(v) => {
+                    if (v) setGoalType(v as GoalType);
+                  }}
                 >
                   <SelectTrigger className="w-full">
-                    <SelectValue />
+                    <SelectValue>{GOAL_TYPE_LABELS[goalType]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {GOAL_TYPE_OPTIONS.map((t) => (
@@ -473,14 +484,16 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
                 </Select>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label>Course (optional)</Label>
                 <Select
                   value={courseId}
                   onValueChange={(value) => setCourseId(value ?? "none")}
                 >
                   <SelectTrigger className="w-full">
-                    <SelectValue placeholder="All courses" />
+                    <SelectValue placeholder="All courses">
+                      {selectedCourseLabel}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">All courses</SelectItem>
@@ -495,7 +508,7 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
             </div>
 
             <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="goal-hours">Target Hours</Label>
                 <Input
                   id="goal-hours"
@@ -507,7 +520,7 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="goal-mins">Extra Minutes</Label>
                 <Input
                   id="goal-mins"
@@ -520,8 +533,8 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5">
+            <div className="flex flex-col gap-4">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="goal-start">
                   Start Date
                   {goalType === "course_milestone" ? "" : " (optional)"}
@@ -529,15 +542,17 @@ const GoalsClient = ({ initialData }: { initialData: GoalsPageData }) => {
                 <Input
                   id="goal-start"
                   type="date"
+                  className="w-full min-w-0"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="goal-end">End Date (optional)</Label>
                 <Input
                   id="goal-end"
                   type="date"
+                  className="w-full min-w-0"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                 />
