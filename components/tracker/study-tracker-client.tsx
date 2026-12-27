@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  CheckCircle2,
   Clock,
   Pause,
   Play,
@@ -109,6 +108,26 @@ const StudyTrackerClient = ({
     description: string;
     tone: "error" | "info";
   } | null>(null);
+
+  const selectedActivityTypeLabel = useMemo(
+    () =>
+      STUDY_ACTIVITY_OPTIONS.find((opt) => opt.value === activityType)?.label ??
+      ACTIVITY_TYPE_LABELS[activityType],
+    [activityType],
+  );
+
+  const selectedActivityLabel = useMemo(() => {
+    if (selectedActivityId === "none") return "Standalone session";
+    const act = todayActivities.find((a) => a.id === selectedActivityId);
+    return act ? `${act.startTime} · ${act.title}` : "Standalone session";
+  }, [selectedActivityId, todayActivities]);
+
+  const selectedCourseLabel = useMemo(() => {
+    if (selectedCourseId === "none") return "None";
+    return (
+      initialData.courses.find((c) => c.id === selectedCourseId)?.name ?? "None"
+    );
+  }, [selectedCourseId, initialData.courses]);
 
   const updateOffset = (serverNowIso?: string) => {
     if (!serverNowIso) return;
@@ -492,12 +511,12 @@ const StudyTrackerClient = ({
                   <Label>Session Type</Label>
                   <Select
                     value={activityType}
-                    onValueChange={(v) =>
-                      setActivityType(v as StudyActivityType)
-                    }
+                    onValueChange={(v) => {
+                      if (v) setActivityType(v as StudyActivityType);
+                    }}
                   >
                     <SelectTrigger className="w-full">
-                      <SelectValue />
+                      <SelectValue>{selectedActivityTypeLabel}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {STUDY_ACTIVITY_OPTIONS.map((opt) => (
@@ -514,8 +533,9 @@ const StudyTrackerClient = ({
                   <Select
                     value={selectedActivityId}
                     onValueChange={(value) => {
-                      setSelectedActivityId(value ?? "any");
-                      const act = todayActivities.find((a) => a.id === value);
+                      const nextId = value ?? "none";
+                      setSelectedActivityId(nextId);
+                      const act = todayActivities.find((a) => a.id === nextId);
                       if (act) {
                         setActivityType(act.activityType);
                         setSelectedCourseId(act.courseId ?? "none");
@@ -523,7 +543,9 @@ const StudyTrackerClient = ({
                     }}
                   >
                     <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Standalone session" />
+                      <SelectValue placeholder="Standalone session">
+                        {selectedActivityLabel}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">Standalone session</SelectItem>
@@ -545,7 +567,9 @@ const StudyTrackerClient = ({
                     }
                   >
                     <SelectTrigger className="w-full">
-                      <SelectValue placeholder="None" />
+                      <SelectValue placeholder="None">
+                        {selectedCourseLabel}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">None</SelectItem>
