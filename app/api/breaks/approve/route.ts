@@ -33,6 +33,7 @@ export const POST = async (req: Request) => {
   }
 
   const input = parsed.data;
+  const now = new Date();
 
   const outcome = await db.transaction(async (tx) => {
     const computed = await computeBreakReschedule(tx, {
@@ -41,6 +42,7 @@ export const POST = async (req: Request) => {
       endTime: input.endTime,
       reason: input.reason ?? null,
       breakRequestId: input.breakRequestId ?? null,
+      now,
     });
 
     if ("error" in computed) {
@@ -63,7 +65,14 @@ export const POST = async (req: Request) => {
 
     const fullyDeferredIds = new Set(fullyDeferredRows.map((r) => r.id));
 
-    // Upsert/update the approved break request record
+    const initialBreakStatus =
+      rawBreakEnd <= now
+        ? ("completed" as const)
+        : rawBreakStart <= now
+          ? ("active" as const)
+          : ("approved" as const);
+
+    // Upsert/update the break request record with clock-accurate status
     let savedBreak: typeof breakRequests.$inferSelect;
     if (input.breakRequestId) {
       const [updated] = await tx
@@ -72,7 +81,7 @@ export const POST = async (req: Request) => {
           startTime: rawBreakStart,
           endTime: rawBreakEnd,
           reason: input.reason || null,
-          status: "approved",
+          status: initialBreakStatus,
         })
         .where(eq(breakRequests.id, input.breakRequestId))
         .returning();
@@ -91,7 +100,7 @@ export const POST = async (req: Request) => {
           startTime: rawBreakStart,
           endTime: rawBreakEnd,
           reason: input.reason || null,
-          status: "approved",
+          status: initialBreakStatus,
         })
         .returning();
       savedBreak = insertedBreak;
@@ -154,7 +163,14 @@ export const POST = async (req: Request) => {
         scheduledEnd: block.scheduledEnd,
         priority: block.priority,
         postponedCount: 0,
-        status: "pending" as const,
+        status:
+          block.activityType === "break"
+            ? block.scheduledEnd <= now
+              ? ("completed" as const)
+              : block.scheduledStart <= now
+                ? ("in_progress" as const)
+                : ("pending" as const)
+            : ("pending" as const),
       }));
 
     if (rowsToInsert.length > 0) {
