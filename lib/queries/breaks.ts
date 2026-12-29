@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
 import {
   breakRequests,
@@ -21,6 +21,7 @@ import {
   recalculateForBreak,
   type TimeInterval,
 } from "../domain/scheduler";
+import { enqueueNotification } from "./notifications";
 import { getAppSettings } from "./settings";
 import {
   combineDateAndTime,
@@ -114,6 +115,186 @@ export interface BreaksPageData {
   breaks: BreakRequestDTO[];
   revisions: RevisionDTO[];
 }
+
+export interface ReconcileBreaksSummary {
+  startedBreaks: number;
+  completedBreaks: number;
+  startedActivities: number;
+  completedActivities: number;
+}
+
+const CATCHUP_ALERT_WINDOW_MS = 15 * 60_000;
+
+export const reconcileBreakStatuses = async (options?: {
+  dailyPlanId?: string;
+  now?: Date;
+}): Promise<ReconcileBreaksSummary> => {
+  const now = options?.now ?? new Date();
+  const recentCutoffMs = now.getTime() - CATCHUP_ALERT_WINDOW_MS;
+  const planId = options?.dailyPlanId;
+
+  const [
+    startedBreakRows,
+    completedBreakRows,
+    startedActivityRows,
+    completedActivityRows,
+  ] = await Promise.all([
+    db
+      .update(breakRequests)
+      .set({ status: "active" })
+      .where(
+        and(
+          planId ? eq(breakRequests.dailyPlanId, planId) : undefined,
+          inArray(breakRequests.status, ["pending", "approved"]),
+          lte(breakRequests.startTime, now),
+          gt(breakRequests.endTime, now),
+        ),
+      )
+      .returning({
+        id: breakRequests.id,
+        dailyPlanId: breakRequests.dailyPlanId,
+        startTime: breakRequests.startTime,
+        endTime: breakRequests.endTime,
+        reason: breakRequests.reason,
+      }),
+    db
+      .update(breakRequests)
+      .set({ status: "completed" })
+      .where(
+        and(
+          planId ? eq(breakRequests.dailyPlanId, planId) : undefined,
+          inArray(breakRequests.status, ["pending", "approved", "active"]),
+          lte(breakRequests.endTime, now),
+        ),
+      )
+      .returning({
+        id: breakRequests.id,
+        dailyPlanId: breakRequests.dailyPlanId,
+        startTime: breakRequests.startTime,
+        endTime: breakRequests.endTime,
+        reason: breakRequests.reason,
+      }),
+    db
+      .update(scheduledActivities)
+      .set({ status: "in_progress" })
+      .where(
+        and(
+          planId ? eq(scheduledActivities.dailyPlanId, planId) : undefined,
+          eq(scheduledActivities.activityType, "break"),
+          eq(scheduledActivities.status, "pending"),
+          lte(scheduledActivities.scheduledStart, now),
+          gt(scheduledActivities.scheduledEnd, now),
+        ),
+      )
+      .returning({
+        id: scheduledActivities.id,
+        dailyPlanId: scheduledActivities.dailyPlanId,
+        scheduledStart: scheduledActivities.scheduledStart,
+        scheduledEnd: scheduledActivities.scheduledEnd,
+        title: scheduledActivities.title,
+      }),
+    db
+      .update(scheduledActivities)
+      .set({ status: "completed" })
+      .where(
+        and(
+          planId ? eq(scheduledActivities.dailyPlanId, planId) : undefined,
+          eq(scheduledActivities.activityType, "break"),
+          inArray(scheduledActivities.status, ["pending", "in_progress"]),
+          lte(scheduledActivities.scheduledEnd, now),
+        ),
+      )
+      .returning({
+        id: scheduledActivities.id,
+        dailyPlanId: scheduledActivities.dailyPlanId,
+        scheduledStart: scheduledActivities.scheduledStart,
+        scheduledEnd: scheduledActivities.scheduledEnd,
+        title: scheduledActivities.title,
+      }),
+  ]);
+
+  const affectedPlanIds = Array.from(
+    new Set([
+      ...startedBreakRows.map((r) => r.dailyPlanId),
+      ...completedBreakRows.map((r) => r.dailyPlanId),
+      ...startedActivityRows.map((r) => r.dailyPlanId),
+      ...completedActivityRows.map((r) => r.dailyPlanId),
+    ]),
+  );
+
+  if (affectedPlanIds.length > 0) {
+    const planRows = await db
+      .select({ id: dailyPlans.id, timezone: dailyPlans.timezone })
+      .from(dailyPlans)
+      .where(inArray(dailyPlans.id, affectedPlanIds));
+    const tzMap = new Map(planRows.map((p) => [p.id, p.timezone]));
+
+    for (const row of startedBreakRows) {
+      const startMs = row.startTime.getTime();
+      if (startMs < recentCutoffMs) continue;
+      const tz = tzMap.get(row.dailyPlanId) ?? "UTC";
+      const label = row.reason ? `"${row.reason}"` : "Scheduled break";
+      await enqueueNotification({
+        type: "custom",
+        title: "Break started",
+        body: `${label} runs until ${formatTimeInZone(row.endTime, tz)}.`,
+        targetUrl: "/breaks",
+        scheduledFor: row.startTime,
+        dedupeKey: `plan:${row.dailyPlanId}:break-start:${startMs}`,
+      });
+    }
+
+    for (const row of completedBreakRows) {
+      const endMs = row.endTime.getTime();
+      if (endMs < recentCutoffMs) continue;
+      const tz = tzMap.get(row.dailyPlanId) ?? "UTC";
+      const label = row.reason ? `"${row.reason}"` : "Scheduled break";
+      await enqueueNotification({
+        type: "break_ending",
+        title: "Break is over",
+        body: `${label} ended at ${formatTimeInZone(row.endTime, tz)}. Ready to get back on track?`,
+        targetUrl: "/tracker",
+        scheduledFor: row.endTime,
+        dedupeKey: `plan:${row.dailyPlanId}:break-end:${endMs}`,
+      });
+    }
+
+    for (const row of startedActivityRows) {
+      const startMs = row.scheduledStart.getTime();
+      if (startMs < recentCutoffMs) continue;
+      const tz = tzMap.get(row.dailyPlanId) ?? "UTC";
+      await enqueueNotification({
+        type: "custom",
+        title: "Break started",
+        body: `"${row.title}" runs until ${formatTimeInZone(row.scheduledEnd, tz)}.`,
+        targetUrl: "/breaks",
+        scheduledFor: row.scheduledStart,
+        dedupeKey: `plan:${row.dailyPlanId}:break-start:${startMs}`,
+      });
+    }
+
+    for (const row of completedActivityRows) {
+      const endMs = row.scheduledEnd.getTime();
+      if (endMs < recentCutoffMs) continue;
+      const tz = tzMap.get(row.dailyPlanId) ?? "UTC";
+      await enqueueNotification({
+        type: "break_ending",
+        title: "Break is over",
+        body: `"${row.title}" ended at ${formatTimeInZone(row.scheduledEnd, tz)}. Ready to get back on track?`,
+        targetUrl: "/tracker",
+        scheduledFor: row.scheduledEnd,
+        dedupeKey: `plan:${row.dailyPlanId}:break-end:${endMs}`,
+      });
+    }
+  }
+
+  return {
+    startedBreaks: startedBreakRows.length,
+    completedBreaks: completedBreakRows.length,
+    startedActivities: startedActivityRows.length,
+    completedActivities: completedActivityRows.length,
+  };
+};
 
 export const roundUpToMinute = (date: Date): Date => {
   const ms = 60_000;
@@ -464,6 +645,9 @@ export const computeBreakReschedule = async (
 export const getBreaksPageData = async (
   selectedDate: string,
 ): Promise<BreaksPageData> => {
+  // Keep break statuses aligned with the clock even when no cron ran recently
+  await reconcileBreakStatuses();
+
   const settings = await getAppSettings();
 
   const [plan] = await db
