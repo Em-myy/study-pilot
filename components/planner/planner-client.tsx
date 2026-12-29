@@ -22,6 +22,7 @@ import { useMemo, useState } from "react";
 import { Button } from "../ui/button";
 import {
   AlertTriangle,
+  ArrowRight,
   CalendarDays,
   CheckCircle2,
   ChevronLeft,
@@ -31,6 +32,7 @@ import {
   FastForward,
   Pencil,
   Plus,
+  RefreshCw,
   SkipForward,
   Sparkles,
   Trash2,
@@ -71,9 +73,25 @@ import {
 
 interface DeferredItem {
   id: string;
+  courseId: string | null;
+  moduleId: string | null;
+  courseName: string | null;
   title: string;
+  activityType: ActivityType;
   remainingMinutes: number;
   priority: Priority;
+}
+
+interface DeferredBannerState {
+  planDate: string;
+  revisionNumber: number;
+  items: DeferredItem[];
+  usedCourseIds: string[];
+  usedStart: string;
+  usedEnd: string;
+  usedTarget: number;
+  usedFocus: number;
+  usedBreak: number;
 }
 
 interface PlannerClientProps {
@@ -81,6 +99,27 @@ interface PlannerClientProps {
   initialDate: string;
   initialView: "day" | "week";
 }
+
+const timeToMinutes = (hhmm: string): number => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+};
+
+const minutesToTime = (totalMinutes: number): string => {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const h = String(Math.floor(clamped / 60)).padStart(2, "0");
+  const m = String(clamped % 60).padStart(2, "0");
+  return `${h}:${m}`;
+};
+
+const getUniqueCourseIds = (items: DeferredItem[]): string[] =>
+  Array.from(
+    new Set(
+      items
+        .map((item) => item.courseId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
 
 const summarizePlan = (plan: PlannerPlanDTO | undefined) => {
   const activities = plan?.activities ?? [];
@@ -119,11 +158,16 @@ const PlannerClient = ({
   const [view, setView] = useState<"day" | "week">(initialView);
   const [loadingRange, setLoadingRange] = useState(false);
 
-  const [deferredBanner, setDeferredBanner] = useState<{
-    planDate: string;
-    revisionNumber: number;
-    items: DeferredItem[];
-  } | null>(null);
+  // Overflow banner & actions
+  const [deferredBanner, setDeferredBanner] =
+    useState<DeferredBannerState | null>(null);
+  const [overflowDate, setOverflowDate] = useState(() =>
+    shiftDateString(initialDate, 1),
+  );
+  const [schedulingOverflow, setSchedulingOverflow] = useState(false);
+  const [pendingManualDeferredId, setPendingManualDeferredId] = useState<
+    string | null
+  >(null);
 
   // Generate dialog
   const [genOpen, setGenOpen] = useState(false);
@@ -142,8 +186,10 @@ const PlannerClient = ({
   const [genBreak, setGenBreak] = useState(
     String(initialData.settings.defaultBreakDuration),
   );
+  const [genCourseIds, setGenCourseIds] = useState<string[]>([]);
   const [genSubmitting, setGenSubmitting] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
+  const [genNotice, setGenNotice] = useState<string | null>(null);
   const [regenConfirmOpen, setRegenConfirmOpen] = useState(false);
 
   // Manual activity dialog
@@ -192,17 +238,61 @@ const PlannerClient = ({
         )
       : 0;
 
+  const selectableCourses = useMemo(
+    () =>
+      data.courses.filter(
+        (c) => c.status !== "completed" && c.status !== "archived",
+      ),
+    [data.courses],
+  );
+
+  const deferredSummary = useMemo(() => {
+    if (!deferredBanner) {
+      return { totalMinutes: 0, courseIds: [] as string[] };
+    }
+    return {
+      totalMinutes: deferredBanner.items.reduce(
+        (sum, item) => sum + item.remainingMinutes,
+        0,
+      ),
+      courseIds: getUniqueCourseIds(deferredBanner.items),
+    };
+  }, [deferredBanner]);
+
+  const toggleGenCourse = (courseId: string) => {
+    setGenCourseIds((prev) =>
+      prev.includes(courseId)
+        ? prev.filter((id) => id !== courseId)
+        : [...prev, courseId],
+    );
+  };
+
   const selectedCourseObj = useMemo(
     () => data.courses.find((c) => c.id === actCourseId) ?? null,
     [data.courses, actCourseId],
   );
+
+  const selectedActCourseLabel = useMemo(() => {
+    if (actCourseId === "none") return "None / Standalone";
+    return selectedCourseObj?.name ?? "None / Standalone";
+  }, [actCourseId, selectedCourseObj]);
+
+  const selectedActModuleLabel = useMemo(() => {
+    if (actModuleId === "none") return "None";
+    return (
+      selectedCourseObj?.modules.find((m) => m.id === actModuleId)?.title ??
+      "None"
+    );
+  }, [actModuleId, selectedCourseObj]);
 
   const syncUrl = (nextDate: string, nextView: "day" | "week") => {
     const url = `/planner?date=${encodeURIComponent(nextDate)}&view=${nextView}`;
     window.history.replaceState(null, "", url);
   };
 
-  const fetchRange = async (anchorDate: string) => {
+  const fetchRange = async (
+    anchorDate: string,
+  ): Promise<PlannerDataPayload | null> => {
     const range = getWeekDates(anchorDate);
     setLoadingRange(true);
     try {
@@ -210,12 +300,14 @@ const PlannerClient = ({
         params: { start: range[0], end: range[6] },
       });
       setData(res.data);
+      return res.data;
     } catch (err) {
       setAlertState({
         title: "Could Not Load Planner",
         description: getApiErrorMessage(err, "Failed to load schedule data."),
         tone: "error",
       });
+      return null;
     } finally {
       setLoadingRange(false);
     }
@@ -253,11 +345,44 @@ const PlannerClient = ({
     );
     setGenFocus(String(data.settings.focusBlockDuration));
     setGenBreak(String(data.settings.defaultBreakDuration));
+
+    const activeIds = selectableCourses
+      .filter((c) => c.status === "active")
+      .map((c) => c.id);
+    setGenCourseIds(
+      activeIds.length > 0 ? activeIds : selectableCourses.map((c) => c.id),
+    );
+
     setGenError(null);
+    setGenNotice(null);
     setGenOpen(true);
   };
 
   const submitGenerate = async (replaceExisting: boolean) => {
+    if (genCourseIds.length === 0) {
+      const msg = "Select at least one course to generate a schedule.";
+      if (replaceExisting) {
+        setRegenConfirmOpen(false);
+        setAlertState({
+          title: "Could Not Regenerate Schedule",
+          description: msg,
+          tone: "error",
+        });
+      } else {
+        setGenError(msg);
+      }
+      return;
+    }
+
+    const requestSnapshot = {
+      usedCourseIds: [...genCourseIds],
+      usedStart: genStart,
+      usedEnd: genEnd,
+      usedTarget: Number(genTarget),
+      usedFocus: Number(genFocus),
+      usedBreak: Number(genBreak),
+    };
+
     setGenSubmitting(true);
     setGenError(null);
 
@@ -268,16 +393,18 @@ const PlannerClient = ({
         deferred: DeferredItem[];
       }>("/planner/generate", {
         planDate: selectedDate,
-        availableStartTime: genStart,
-        availableEndTime: genEnd,
-        targetDuration: Number(genTarget),
-        focusBlockDuration: Number(genFocus),
-        defaultBreakDuration: Number(genBreak),
+        availableStartTime: requestSnapshot.usedStart,
+        availableEndTime: requestSnapshot.usedEnd,
+        targetDuration: requestSnapshot.usedTarget,
+        focusBlockDuration: requestSnapshot.usedFocus,
+        defaultBreakDuration: requestSnapshot.usedBreak,
         replaceExisting,
+        courseIds: requestSnapshot.usedCourseIds,
       });
 
       setGenOpen(false);
       setRegenConfirmOpen(false);
+      setGenNotice(null);
       await fetchRange(selectedDate);
 
       if (res.data.deferred.length > 0) {
@@ -285,7 +412,9 @@ const PlannerClient = ({
           planDate: selectedDate,
           revisionNumber: res.data.revisionNumber,
           items: res.data.deferred,
+          ...requestSnapshot,
         });
+        setOverflowDate(shiftDateString(selectedDate, 1));
       } else {
         setDeferredBanner(null);
         setAlertState({
@@ -326,27 +455,252 @@ const PlannerClient = ({
     }
   };
 
+  const handleExtendAndRerun = () => {
+    if (!deferredBanner) return;
+
+    const totalDeferredMinutes = deferredSummary.totalMinutes;
+    const extraBreaks =
+      deferredBanner.usedBreak > 0 && deferredBanner.usedFocus > 0
+        ? Math.ceil(totalDeferredMinutes / deferredBanner.usedFocus) *
+          deferredBanner.usedBreak
+        : 0;
+
+    const nextEnd = minutesToTime(
+      timeToMinutes(deferredBanner.usedEnd) +
+        totalDeferredMinutes +
+        extraBreaks,
+    );
+    const nextTarget = Math.min(
+      960,
+      deferredBanner.usedTarget + totalDeferredMinutes,
+    );
+
+    const endChanged = nextEnd !== deferredBanner.usedEnd;
+    const targetChanged = nextTarget !== deferredBanner.usedTarget;
+
+    setGenStart(deferredBanner.usedStart);
+    setGenEnd(nextEnd);
+    setGenTarget(String(nextTarget));
+    setGenFocus(String(deferredBanner.usedFocus));
+    setGenBreak(String(deferredBanner.usedBreak));
+    setGenCourseIds(
+      deferredBanner.usedCourseIds.length > 0
+        ? deferredBanner.usedCourseIds
+        : selectableCourses.map((c) => c.id),
+    );
+    setGenError(null);
+    setGenNotice(
+      !endChanged && !targetChanged
+        ? "Your study window and daily target are already at their limits. Schedule overflow on another day or narrow the selected courses."
+        : `Extended to help fit ${formatMinutes(totalDeferredMinutes)} of overflow (until ${nextEnd}, target ${formatMinutes(nextTarget)}). Review and click Generate Plan.`,
+    );
+    setGenOpen(true);
+  };
+
+  const handleFocusOverflowOnly = () => {
+    if (!deferredBanner || deferredSummary.courseIds.length === 0) return;
+
+    setGenStart(deferredBanner.usedStart);
+    setGenEnd(deferredBanner.usedEnd);
+    setGenTarget(String(deferredBanner.usedTarget));
+    setGenFocus(String(deferredBanner.usedFocus));
+    setGenBreak(String(deferredBanner.usedBreak));
+    setGenCourseIds(deferredSummary.courseIds);
+    setGenError(null);
+    setGenNotice(
+      `Narrowed selection to the ${deferredSummary.courseIds.length} course(s) that didn't fit. Generating will replace pending blocks for this date.`,
+    );
+    setGenOpen(true);
+  };
+
+  const handleScheduleOverflow = async () => {
+    if (!deferredBanner) return;
+
+    const targetDate = overflowDate;
+    const courseIds = deferredSummary.courseIds;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      setAlertState({
+        title: "Invalid Date",
+        description: "Pick a valid date to schedule the remaining courses.",
+        tone: "error",
+      });
+      return;
+    }
+
+    if (targetDate === selectedDate) {
+      setAlertState({
+        title: "Pick Another Day",
+        description:
+          "Use Extend & Re-run to fit overflow into today, or choose a different date.",
+        tone: "info",
+      });
+      return;
+    }
+
+    if (courseIds.length === 0) {
+      setAlertState({
+        title: "No Linked Courses",
+        description:
+          "Use Fit Manually on each item to place it into a custom time slot.",
+        tone: "info",
+      });
+      return;
+    }
+
+    const requestSnapshot = {
+      usedCourseIds: courseIds,
+      usedStart: formatTimeShort(data.settings.preferredStartTime),
+      usedEnd: formatTimeShort(data.settings.preferredEndTime),
+      usedTarget: data.settings.dailyTargetDuration,
+      usedFocus: data.settings.focusBlockDuration,
+      usedBreak: data.settings.defaultBreakDuration,
+    };
+
+    setSchedulingOverflow(true);
+    try {
+      const res = await api.post<{
+        revisionNumber: number;
+        totalScheduledMinutes: number;
+        deferred: DeferredItem[];
+      }>("/planner/generate", {
+        planDate: targetDate,
+        availableStartTime: requestSnapshot.usedStart,
+        availableEndTime: requestSnapshot.usedEnd,
+        targetDuration: requestSnapshot.usedTarget,
+        focusBlockDuration: requestSnapshot.usedFocus,
+        defaultBreakDuration: requestSnapshot.usedBreak,
+        replaceExisting: false,
+        courseIds: requestSnapshot.usedCourseIds,
+      });
+
+      setSelectedDate(targetDate);
+      setView("day");
+      syncUrl(targetDate, "day");
+      await fetchRange(targetDate);
+
+      if (res.data.deferred.length > 0) {
+        setDeferredBanner({
+          planDate: targetDate,
+          revisionNumber: res.data.revisionNumber,
+          items: res.data.deferred,
+          ...requestSnapshot,
+        });
+        setOverflowDate(shiftDateString(targetDate, 1));
+      } else {
+        setDeferredBanner(null);
+        setAlertState({
+          title: "Overflow Scheduled",
+          description: `Scheduled ${formatMinutes(res.data.totalScheduledMinutes)} on ${formatDisplayDate(targetDate)} for the deferred course(s) (revision #${res.data.revisionNumber}).`,
+          tone: "info",
+        });
+      }
+    } catch (err) {
+      const isConflict =
+        typeof err === "object" &&
+        err !== null &&
+        "response" in err &&
+        (err as { response?: { status?: number; data?: { code?: string } } })
+          .response?.status === 409 &&
+        (err as { response?: { data?: { code?: string } } }).response?.data
+          ?.code === "PLAN_EXISTS";
+
+      if (isConflict) {
+        const fresh = await fetchRange(targetDate);
+        const existingTargetPlan = fresh?.plans.find(
+          (p) => p.planDate === targetDate,
+        );
+        setDeferredBanner(null);
+        setSelectedDate(targetDate);
+        setView("day");
+        syncUrl(targetDate, "day");
+        setGenStart(
+          formatTimeShort(
+            existingTargetPlan?.availableStartTime ??
+              data.settings.preferredStartTime,
+          ),
+        );
+        setGenEnd(
+          formatTimeShort(
+            existingTargetPlan?.availableEndTime ??
+              data.settings.preferredEndTime,
+          ),
+        );
+        setGenTarget(
+          String(
+            existingTargetPlan?.targetDuration ??
+              data.settings.dailyTargetDuration,
+          ),
+        );
+        setGenFocus(String(data.settings.focusBlockDuration));
+        setGenBreak(String(data.settings.defaultBreakDuration));
+        setGenCourseIds(courseIds);
+        setGenError(null);
+        setGenNotice(
+          `${formatDisplayDate(targetDate)} already has a schedule. Pre-selected the deferred course(s) below so you can review and regenerate safely.`,
+        );
+        setGenOpen(true);
+        return;
+      }
+
+      setAlertState({
+        title: "Could Not Schedule Overflow",
+        description: getApiErrorMessage(
+          err,
+          "Failed to generate a schedule for the selected date.",
+        ),
+        tone: "error",
+      });
+    } finally {
+      setSchedulingOverflow(false);
+    }
+  };
+
+  const openFitManually = (item: DeferredItem) => {
+    setEditingAct(null);
+    setPendingManualDeferredId(item.id);
+    setActCourseId(item.courseId ?? "none");
+    setActModuleId(item.moduleId ?? "none");
+    setActTitle(item.title);
+    setActType(item.activityType);
+
+    const last = activePlan?.activities[activePlan.activities.length - 1];
+    const rawStart =
+      last?.endTime ??
+      formatTimeShort(
+        activePlan?.availableStartTime ?? data.settings.preferredStartTime,
+      );
+    const startMins = Math.min(23 * 60 + 54, timeToMinutes(rawStart));
+    const focusCap = Math.max(15, data.settings.focusBlockDuration || 60);
+    const slotDuration = Math.max(5, Math.min(item.remainingMinutes, focusCap));
+    const endMins = Math.min(23 * 60 + 59, startMins + slotDuration);
+
+    setActStart(minutesToTime(startMins));
+    setActEnd(minutesToTime(endMins));
+    setActPriority(item.priority);
+    setActStatus("pending");
+    setActError(null);
+    setActOpen(true);
+  };
+
   const openAddActivity = () => {
     setEditingAct(null);
+    setPendingManualDeferredId(null);
     setActCourseId("none");
     setActModuleId("none");
     setActTitle("");
     setActType("online_course");
     // Suggest starting right after the last scheduled block, else preferred start time
     const last = activePlan?.activities[activePlan.activities.length - 1];
-    const startDefault =
+    const rawStart =
       last?.endTime ??
       formatTimeShort(
         activePlan?.availableStartTime ?? data.settings.preferredStartTime,
       );
-    const [h, m] = startDefault.split(":").map(Number);
-    const endTotal = Math.min(23 * 60 + 55, h * 60 + m + 50);
-    const endDefault = `${String(Math.floor(endTotal / 60)).padStart(2, "0")}:${String(
-      endTotal % 60,
-    ).padStart(2, "0")}`;
+    const startMins = Math.min(23 * 60 + 54, timeToMinutes(rawStart));
+    const endMins = Math.min(23 * 60 + 59, startMins + 50);
 
-    setActStart(startDefault);
-    setActEnd(endDefault);
+    setActStart(minutesToTime(startMins));
+    setActEnd(minutesToTime(endMins));
     setActPriority("medium");
     setActStatus("pending");
     setActError(null);
@@ -355,6 +709,7 @@ const PlannerClient = ({
 
   const openEditActivity = (activity: PlannerActivityDTO) => {
     setEditingAct(activity);
+    setPendingManualDeferredId(null);
     setActCourseId(activity.courseId ?? "none");
     setActModuleId(activity.moduleId ?? "none");
     setActTitle(activity.title);
@@ -394,6 +749,17 @@ const PlannerClient = ({
           endTime: actEnd,
           priority: actPriority,
         });
+
+        if (pendingManualDeferredId) {
+          setDeferredBanner((prev) => {
+            if (!prev) return null;
+            const remaining = prev.items.filter(
+              (item) => item.id !== pendingManualDeferredId,
+            );
+            return remaining.length > 0 ? { ...prev, items: remaining } : null;
+          });
+          setPendingManualDeferredId(null);
+        }
       }
       setActOpen(false);
       await fetchRange(selectedDate);
@@ -556,26 +922,26 @@ const PlannerClient = ({
         </div>
       </div>
 
-      {/* Overflow / deferred notice */}
+      {/* Actionable overflow / deferred panel */}
       {deferredBanner && deferredBanner.planDate === selectedDate && (
-        <Card className="border-amber-300 bg-amber-50/70 dark:bg-amber-950/20">
-          <CardHeader className="pb-2">
-            <div className="flex items-start justify-between gap-3">
+        <Card className="border-amber-300 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/20">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400" />
                 <div>
-                  <CardTitle className="text-sm font-semibold text-amber-900">
-                    {deferredBanner.items.length} item(s) didn&apos;t fit in
-                    today&apos;s window
+                  <CardTitle className="text-sm font-semibold text-amber-900 dark:text-amber-100">
+                    {deferredBanner.items.length} item(s) didn&apos;t fit (
+                    {formatMinutes(deferredSummary.totalMinutes)} left over)
                   </CardTitle>
-                  <CardDescription className="text-xs text-amber-800">
-                    Saved safely in your course backlog instead of overflowing
-                    past your end time (revision #
-                    {deferredBanner.revisionNumber}).
+                  <CardDescription className="text-xs text-amber-800 dark:text-amber-200/90">
+                    Saved safely in your backlog (revision #
+                    {deferredBanner.revisionNumber}). Choose how to handle them:
                   </CardDescription>
                 </div>
               </div>
               <Button
+                type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => setDeferredBanner(null)}
@@ -584,21 +950,85 @@ const PlannerClient = ({
               </Button>
             </div>
           </CardHeader>
-          <CardContent className="pt-0">
-            <ul className="space-y-1 text-xs text-amber-900">
+
+          <CardContent className="space-y-4 pt-0">
+            <ul className="space-y-2 text-xs text-amber-900 dark:text-amber-100">
               {deferredBanner.items.map((item) => (
                 <li
                   key={item.id}
-                  className="flex items-center justify-between gap-2"
+                  className="flex flex-col gap-2 rounded-md border border-amber-200/80 bg-background/80 p-2.5 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/60"
                 >
-                  <span className="truncate font-medium">{item.title}</span>
-                  <span className="shrink-0 tabular-nums">
-                    {formatMinutes(item.remainingMinutes)} left ·{" "}
-                    {PRIORITY_STYLES[item.priority].label}
-                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{item.title}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {item.courseName && item.courseName !== item.title
+                        ? `${item.courseName} · `
+                        : ""}
+                      {formatMinutes(item.remainingMinutes)} left ·{" "}
+                      {PRIORITY_STYLES[item.priority].label} priority
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={() => openFitManually(item)}
+                  >
+                    <Plus className="mr-1 h-3.5 w-3.5" />
+                    Fit Manually
+                  </Button>
                 </li>
               ))}
             </ul>
+
+            <div className="flex flex-col gap-2 border-t border-amber-200/80 pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between dark:border-amber-900/60">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={schedulingOverflow}
+                  onClick={handleExtendAndRerun}
+                >
+                  <Clock className="mr-1.5 h-3.5 w-3.5" />
+                  Extend &amp; Re-run
+                </Button>
+                {deferredSummary.courseIds.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={schedulingOverflow}
+                    onClick={handleFocusOverflowOnly}
+                  >
+                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                    Focus Only These Today
+                  </Button>
+                )}
+              </div>
+
+              {deferredSummary.courseIds.length > 0 && (
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <Input
+                    type="date"
+                    aria-label="Date to schedule deferred courses"
+                    value={overflowDate}
+                    onChange={(e) => setOverflowDate(e.target.value)}
+                    className="h-8 w-full min-w-0 bg-background sm:w-auto"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={schedulingOverflow}
+                    onClick={handleScheduleOverflow}
+                  >
+                    {schedulingOverflow ? "Scheduling..." : "Schedule Overflow"}
+                    <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              )}
+            </div>
           </CardContent>
         </Card>
       )}
@@ -960,13 +1390,21 @@ const PlannerClient = ({
       )}
 
       {/* Generate Schedule Dialog */}
-      <Dialog open={genOpen} onOpenChange={setGenOpen}>
-        <DialogContent className="sm:max-w-lg">
+      <Dialog
+        open={genOpen}
+        onOpenChange={(open) => {
+          if (!genSubmitting) {
+            setGenOpen(open);
+            if (!open) setGenNotice(null);
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Generate Schedule</DialogTitle>
             <DialogDescription>
-              Prioritizes active courses and unfinished modules inside your
-              study window for {formatDisplayDate(selectedDate)} ({timeZone}).
+              Choose which courses to schedule and set your study window for{" "}
+              {formatDisplayDate(selectedDate)} ({timeZone}).
             </DialogDescription>
           </DialogHeader>
 
@@ -977,28 +1415,112 @@ const PlannerClient = ({
             }}
             className="space-y-4"
           >
+            {genNotice && (
+              <p className="rounded-md border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+                {genNotice}
+              </p>
+            )}
+
             {genError && (
               <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
                 {genError}
               </p>
             )}
 
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label>
+                  Courses to Schedule ({genCourseIds.length} of{" "}
+                  {selectableCourses.length})
+                </Label>
+                {selectableCourses.length > 0 && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGenCourseIds(selectableCourses.map((c) => c.id))
+                      }
+                      className="font-medium text-primary hover:underline"
+                    >
+                      Select all
+                    </button>
+                    <span className="text-muted-foreground">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setGenCourseIds([])}
+                      className="text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {selectableCourses.length === 0 ? (
+                <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                  No incomplete courses found. Add a course in{" "}
+                  <Link href="/learning" className="underline">
+                    My Learning
+                  </Link>{" "}
+                  first.
+                </p>
+              ) : (
+                <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg border p-2">
+                  {selectableCourses.map((course) => {
+                    const remainingModules = course.modules.filter(
+                      (m) => m.status !== "completed",
+                    ).length;
+
+                    return (
+                      <label
+                        key={course.id}
+                        className="flex cursor-pointer items-center gap-3 rounded-md px-2.5 py-2 text-sm transition-colors hover:bg-muted/60"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={genCourseIds.includes(course.id)}
+                          onChange={() => toggleGenCourse(course.id)}
+                          className="h-4 w-4 shrink-0 rounded border-input accent-primary"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium">{course.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {course.modules.length === 0
+                              ? `${course.platform} · ${PRIORITY_STYLES[course.priority].label} priority`
+                              : `${remainingModules} module${remainingModules === 1 ? "" : "s"} left · ${PRIORITY_STYLES[course.priority].label} priority`}
+                          </p>
+                        </div>
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 capitalize"
+                        >
+                          {course.status}
+                        </Badge>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="gen-start">Available From</Label>
                 <Input
                   id="gen-start"
                   type="time"
+                  className="w-full min-w-0"
                   value={genStart}
                   onChange={(e) => setGenStart(e.target.value)}
                   required
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="gen-end">Available Until</Label>
                 <Input
                   id="gen-end"
                   type="time"
+                  className="w-full min-w-0"
                   value={genEnd}
                   onChange={(e) => setGenEnd(e.target.value)}
                   required
@@ -1007,7 +1529,7 @@ const PlannerClient = ({
             </div>
 
             <div className="grid gap-4 sm:grid-cols-3">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="gen-target">Daily Target (min)</Label>
                 <Input
                   id="gen-target"
@@ -1019,7 +1541,7 @@ const PlannerClient = ({
                   required
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="gen-focus">Focus Block (min)</Label>
                 <Input
                   id="gen-focus"
@@ -1031,7 +1553,7 @@ const PlannerClient = ({
                   required
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="gen-break">Break (min)</Label>
                 <Input
                   id="gen-break"
@@ -1049,11 +1571,18 @@ const PlannerClient = ({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setGenOpen(false)}
+                disabled={genSubmitting}
+                onClick={() => {
+                  setGenOpen(false);
+                  setGenNotice(null);
+                }}
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={genSubmitting}>
+              <Button
+                type="submit"
+                disabled={genSubmitting || genCourseIds.length === 0}
+              >
                 {genSubmitting ? "Generating..." : "Generate Plan"}
               </Button>
             </DialogFooter>
@@ -1083,21 +1612,24 @@ const PlannerClient = ({
 
             {!editingAct && (
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <Label>Course (optional)</Label>
                   <Select
                     value={actCourseId}
                     onValueChange={(value) => {
-                      setActCourseId(value ?? "none");
+                      const nextId = value ?? "none";
+                      setActCourseId(nextId);
                       setActModuleId("none");
-                      const course = data.courses.find((c) => c.id === value);
+                      const course = data.courses.find((c) => c.id === nextId);
                       if (course && !actTitle.trim()) {
                         setActTitle(course.name);
                       }
                     }}
                   >
                     <SelectTrigger className="w-full">
-                      <SelectValue placeholder="None" />
+                      <SelectValue placeholder="None / Standalone">
+                        {selectedActCourseLabel}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">None / Standalone</SelectItem>
@@ -1110,15 +1642,16 @@ const PlannerClient = ({
                   </Select>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <Label>Module (optional)</Label>
                   <Select
                     value={actModuleId}
                     disabled={!selectedCourseObj}
                     onValueChange={(value) => {
-                      setActModuleId(value ?? "none");
+                      const nextId = value ?? "none";
+                      setActModuleId(nextId);
                       const mod = selectedCourseObj?.modules.find(
-                        (m) => m.id === value,
+                        (m) => m.id === nextId,
                       );
                       if (mod) {
                         setActTitle(mod.title);
@@ -1126,7 +1659,9 @@ const PlannerClient = ({
                     }}
                   >
                     <SelectTrigger className="w-full">
-                      <SelectValue placeholder="None" />
+                      <SelectValue placeholder="None">
+                        {selectedActModuleLabel}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">None</SelectItem>
@@ -1153,14 +1688,16 @@ const PlannerClient = ({
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label>Activity Type</Label>
                 <Select
                   value={actType}
-                  onValueChange={(v) => setActType(v as ActivityType)}
+                  onValueChange={(v) => {
+                    if (v) setActType(v as ActivityType);
+                  }}
                 >
                   <SelectTrigger className="w-full">
-                    <SelectValue />
+                    <SelectValue>{ACTIVITY_TYPE_LABELS[actType]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {Object.entries(ACTIVITY_TYPE_LABELS).map(
@@ -1174,14 +1711,18 @@ const PlannerClient = ({
                 </Select>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label>Priority</Label>
                 <Select
                   value={actPriority}
-                  onValueChange={(v) => setActPriority(v as Priority)}
+                  onValueChange={(v) => {
+                    if (v) setActPriority(v as Priority);
+                  }}
                 >
                   <SelectTrigger className="w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {PRIORITY_STYLES[actPriority].label}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="low">Low</SelectItem>
@@ -1194,21 +1735,23 @@ const PlannerClient = ({
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="act-start">Start Time</Label>
                 <Input
                   id="act-start"
                   type="time"
+                  className="w-full min-w-0"
                   value={actStart}
                   onChange={(e) => setActStart(e.target.value)}
                   required
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="act-end">End Time</Label>
                 <Input
                   id="act-end"
                   type="time"
+                  className="w-full min-w-0"
                   value={actEnd}
                   onChange={(e) => setActEnd(e.target.value)}
                   required
@@ -1217,14 +1760,18 @@ const PlannerClient = ({
             </div>
 
             {editingAct && (
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label>Status</Label>
                 <Select
                   value={actStatus}
-                  onValueChange={(v) => setActStatus(v as ActivityStatus)}
+                  onValueChange={(v) => {
+                    if (v) setActStatus(v as ActivityStatus);
+                  }}
                 >
                   <SelectTrigger className="w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {ACTIVITY_STATUS_STYLES[actStatus].label}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {Object.entries(ACTIVITY_STATUS_STYLES).map(([key, s]) => (
@@ -1262,7 +1809,7 @@ const PlannerClient = ({
         open={regenConfirmOpen}
         onOpenChange={setRegenConfirmOpen}
         title="Regenerate Today's Schedule?"
-        description="Pending blocks for this date will be replaced. Completed, in-progress, skipped, and postponed items will be preserved, and a new revision will be saved."
+        description={`Pending blocks for this date will be replaced using ${genCourseIds.length} selected course(s). Completed, in-progress, skipped, and postponed items will be preserved, and a new revision will be saved.`}
         confirmLabel="Regenerate Plan"
         loading={genSubmitting}
         onConfirm={() => submitGenerate(true)}
