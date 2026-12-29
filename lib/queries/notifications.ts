@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, like, lte, sql } from "drizzle-orm";
 import {
   Expo,
   type ExpoPushMessage,
@@ -22,6 +22,7 @@ import {
   type ActivityType,
   formatMinutes,
 } from "../format";
+import { scheduleDispatchAt } from "../qstash";
 import { formatTimeInZone } from "../timezone";
 
 const MAX_ATTEMPTS = 3;
@@ -401,6 +402,10 @@ export const dispatchDueNotifications = async (): Promise<DispatchSummary> => {
         summary.failed += 1;
       } else {
         summary.requeued += 1;
+        await scheduleDispatchAt(
+          new Date(Date.now() + 60_000),
+          `${notification.id}-r${notification.attempts}`,
+        );
       }
     }
   }
@@ -493,7 +498,7 @@ export const enqueueNotification = async (params: {
   scheduledFor: Date;
   dedupeKey: string;
 }) => {
-  await db
+  const inserted = await db
     .insert(scheduledNotifications)
     .values({
       type: params.type,
@@ -503,7 +508,12 @@ export const enqueueNotification = async (params: {
       scheduledFor: params.scheduledFor,
       dedupeKey: params.dedupeKey,
     })
-    .onConflictDoNothing({ target: scheduledNotifications.dedupeKey });
+    .onConflictDoNothing({ target: scheduledNotifications.dedupeKey })
+    .returning({ id: scheduledNotifications.id });
+
+  if (inserted.length > 0) {
+    await scheduleDispatchAt(params.scheduledFor, inserted[0].id);
+  }
 };
 
 export const cancelPlanNotifications = async (dailyPlanId: string) => {
@@ -739,3 +749,33 @@ export const scheduleSessionTargetNotification = async (params: {
 
   return scheduledFor;
 };
+
+export const enqueueUpcomingNotificationsForQStash =
+  async (): Promise<number> => {
+    const nowMs = Date.now();
+    // 5d 22h to 6d 23h 55m covers a full 24h+ Vercel cron cycle with jitter
+    const windowStart = new Date(nowMs + (5 * 24 + 22) * 60 * 60 * 1000);
+    const windowEnd = new Date(nowMs + (7 * 24 * 60 - 5) * 60 * 1000);
+
+    const upcoming = await db
+      .select({
+        id: scheduledNotifications.id,
+        scheduledFor: scheduledNotifications.scheduledFor,
+      })
+      .from(scheduledNotifications)
+      .where(
+        and(
+          eq(scheduledNotifications.status, "pending"),
+          gte(scheduledNotifications.scheduledFor, windowStart),
+          lte(scheduledNotifications.scheduledFor, windowEnd),
+        ),
+      );
+
+    let enqueued = 0;
+    for (const row of upcoming) {
+      const messageId = await scheduleDispatchAt(row.scheduledFor, row.id);
+      if (messageId) enqueued += 1;
+    }
+
+    return enqueued;
+  };
