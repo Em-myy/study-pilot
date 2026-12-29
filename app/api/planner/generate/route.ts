@@ -41,6 +41,10 @@ export const POST = async (req: Request) => {
   }
 
   const input = parsed.data;
+  const selectedCourseIds = input.courseIds
+    ? Array.from(new Set(input.courseIds))
+    : null;
+
   const settings = await getAppSettings();
   const focusBlockMinutes =
     input.focusBlockDuration ?? settings.focusBlockDuration;
@@ -64,7 +68,7 @@ export const POST = async (req: Request) => {
       : [];
 
     if (existingRows.length > 0 && !input.replaceExisting) {
-      return { conflict: true as const };
+      return { conflict: true as const, notFoundCourses: false as const };
     }
 
     const lockedRows = existingRows.filter((row) => row.status !== "pending");
@@ -111,21 +115,31 @@ export const POST = async (req: Request) => {
       }
     }
 
-    // Load active courses & modules to feed the scheduler
-    const activeCourses = await tx
-      .select()
-      .from(courses)
-      .where(eq(courses.status, "active"));
+    // Load explicitly selected courses, or default to all active courses
+    const selectedCourses = selectedCourseIds
+      ? await tx
+          .select()
+          .from(courses)
+          .where(inArray(courses.id, selectedCourseIds))
+      : await tx.select().from(courses).where(eq(courses.status, "active"));
+
+    if (selectedCourseIds && selectedCourses.length === 0) {
+      return { conflict: false as const, notFoundCourses: true as const };
+    }
+
+    const courseNameById = new Map(
+      selectedCourses.map((course) => [course.id, course.name]),
+    );
 
     const moduleRows =
-      activeCourses.length > 0
+      selectedCourses.length > 0
         ? await tx
             .select()
             .from(courseModules)
             .where(
               inArray(
                 courseModules.courseId,
-                activeCourses.map((c) => c.id),
+                selectedCourses.map((c) => c.id),
               ),
             )
             .orderBy(asc(courseModules.orderIndex), asc(courseModules.title))
@@ -150,7 +164,7 @@ export const POST = async (req: Request) => {
     );
 
     const candidates: SchedulableActivity[] = [];
-    for (const course of activeCourses) {
+    for (const course of selectedCourses) {
       const mods = modulesByCourse.get(course.id) ?? [];
       const activityType = inferActivityType(course.platform);
       const deadline = deadlineToUtcEndOfDay(course.deadline, timeZone);
@@ -282,25 +296,38 @@ export const POST = async (req: Request) => {
       (a, b) => a.scheduledStart.getTime() - b.scheduledStart.getTime(),
     );
 
+    const changeReason = existingPlan
+      ? selectedCourseIds
+        ? `Regenerated daily schedule for ${selectedCourses.length} selected course(s) (pending blocks updated)`
+        : "Regenerated daily schedule (pending blocks updated)"
+      : selectedCourseIds
+        ? `Initial daily schedule generated for ${selectedCourses.length} selected course(s)`
+        : "Initial daily schedule generated";
+
     await tx.insert(scheduleRevisions).values({
       dailyPlanId: plan.id,
       revisionNumber,
-      changeReason: existingPlan
-        ? "Regenerated daily schedule (pending blocks updated)"
-        : "Initial daily schedule generated",
+      changeReason,
       previousSchedule: existingRows.map(toSnapshotItem),
       revisedSchedule: revisedAll.map(toSnapshotItem),
     });
 
     return {
       conflict: false as const,
+      notFoundCourses: false as const,
       plan,
       revisionNumber,
       totalScheduledMinutes:
         preservedStudyMinutes + result.totalScheduledMinutes,
       deferred: result.deferred.map((item) => ({
         id: item.id,
+        courseId: item.courseId,
+        moduleId: item.moduleId,
+        courseName: item.courseId
+          ? (courseNameById.get(item.courseId) ?? null)
+          : null,
         title: item.title,
+        activityType: item.activityType,
         remainingMinutes: item.remainingMinutes,
         priority: item.priority,
       })),
@@ -315,6 +342,13 @@ export const POST = async (req: Request) => {
         code: "PLAN_EXISTS",
       },
       { status: 409 },
+    );
+  }
+
+  if (outcome.notFoundCourses) {
+    return NextResponse.json(
+      { error: "None of the selected courses were found." },
+      { status: 400 },
     );
   }
 
