@@ -4,10 +4,11 @@ import { reconcileBreakStatuses } from "@/lib/queries/breaks";
 import {
   checkPendingExpoReceipts,
   dispatchDueNotifications,
+  enqueueUpcomingNotificationsForQStash,
 } from "@/lib/queries/notifications";
 
 const isAuthorized = (req: Request): boolean => {
-  const secret = process.env.CRON_SECRET;
+  const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return false;
 
   const authHeader = req.headers.get("authorization") ?? "";
@@ -20,6 +21,15 @@ const isAuthorized = (req: Request): boolean => {
   }
 
   return timingSafeEqual(actualBuf, expectedBuf);
+};
+
+const shouldCheckReceipts = (req: Request): boolean => {
+  // Vercel Cron automatically attaches x-vercel-cron-schedule
+  if (req.headers.get("x-vercel-cron-schedule")) {
+    return true;
+  }
+  const url = new URL(req.url);
+  return url.searchParams.get("receipts") === "1";
 };
 
 const runDispatch = async (req: Request) => {
@@ -42,16 +52,25 @@ const runDispatch = async (req: Request) => {
   const dispatchSummary = await dispatchDueNotifications();
 
   let receiptResult = { checked: 0, pruned: 0 };
-  try {
-    receiptResult = await checkPendingExpoReceipts();
-  } catch (err) {
-    console.error("Expo receipt check failed:", err);
+  let lookaheadEnqueued = 0;
+  if (shouldCheckReceipts(req)) {
+    try {
+      receiptResult = await checkPendingExpoReceipts();
+    } catch (err) {
+      console.error("Expo receipt check failed:", err);
+    }
+    try {
+      lookaheadEnqueued = await enqueueUpcomingNotificationsForQStash();
+    } catch (err) {
+      console.error("QStash lookahead enqueue failed:", err);
+    }
   }
 
   return NextResponse.json({
     reconciledBreaks,
     ...dispatchSummary,
     receiptsChecked: receiptResult.checked,
+    lookaheadEnqueued,
     prunedSubscriptions:
       dispatchSummary.prunedSubscriptions + receiptResult.pruned,
   });
