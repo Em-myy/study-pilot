@@ -14,6 +14,7 @@ import {
   zodErrorMessage,
 } from "@/lib/validators";
 import { intervalsOverlap, serializeActivity } from "@/lib/queries/planner";
+import { syncPlanNotifications } from "@/lib/queries/notifications";
 
 export const POST = async (req: Request) => {
   let body: unknown;
@@ -33,6 +34,7 @@ export const POST = async (req: Request) => {
 
   const input = parsed.data;
   const settings = await getAppSettings();
+  const now = new Date();
 
   const result = await db.transaction(async (tx) => {
     // Verify optional course/module linkage
@@ -143,6 +145,15 @@ export const POST = async (req: Request) => {
       };
     }
 
+    const initialStatus =
+      input.activityType === "break"
+        ? scheduledEnd <= now
+          ? ("completed" as const)
+          : scheduledStart <= now
+            ? ("in_progress" as const)
+            : ("pending" as const)
+        : ("pending" as const);
+
     const [created] = await tx
       .insert(scheduledActivities)
       .values({
@@ -155,11 +166,12 @@ export const POST = async (req: Request) => {
         scheduledEnd,
         priority: input.priority,
         postponedCount: 0,
-        status: "pending",
+        status: initialStatus,
       })
       .returning();
 
     return {
+      dailyPlanId: plan.id,
       activity: serializeActivity(created, plan.timezone, courseNameMap),
       status: 201 as const,
     };
@@ -170,6 +182,12 @@ export const POST = async (req: Request) => {
       { error: result.error },
       { status: result.status },
     );
+  }
+
+  try {
+    await syncPlanNotifications(result.dailyPlanId);
+  } catch (err) {
+    console.error("Failed to sync planner activity notifications:", err);
   }
 
   return NextResponse.json({ activity: result.activity }, { status: 201 });
