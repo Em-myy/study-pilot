@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { connection, NextResponse } from "next/server";
+import { reconcileBreakStatuses } from "@/lib/queries/breaks";
 import {
   checkPendingExpoReceipts,
   dispatchDueNotifications,
@@ -26,6 +27,18 @@ const runDispatch = async (req: Request) => {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  let reconciledBreaks = {
+    startedBreaks: 0,
+    completedBreaks: 0,
+    startedActivities: 0,
+    completedActivities: 0,
+  };
+  try {
+    reconciledBreaks = await reconcileBreakStatuses();
+  } catch (err) {
+    console.error("Break reconciliation failed:", err);
+  }
+
   const dispatchSummary = await dispatchDueNotifications();
 
   let receiptResult = { checked: 0, pruned: 0 };
@@ -36,6 +49,7 @@ const runDispatch = async (req: Request) => {
   }
 
   return NextResponse.json({
+    reconciledBreaks,
     ...dispatchSummary,
     receiptsChecked: receiptResult.checked,
     prunedSubscriptions:
