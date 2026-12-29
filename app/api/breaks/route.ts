@@ -10,6 +10,7 @@ import {
   zodErrorMessage,
 } from "@/lib/validators";
 import { getBreaksPageData, serializeBreakRow } from "@/lib/queries/breaks";
+import { syncPlanNotifications } from "@/lib/queries/notifications";
 
 export const GET = async (req: Request) => {
   await connection();
@@ -83,6 +84,17 @@ export const POST = async (req: Request) => {
     plan.timezone,
   );
 
+  if (endTime <= startTime) {
+    return NextResponse.json(
+      { error: "Break end time must be after start time." },
+      { status: 400 },
+    );
+  }
+
+  const now = new Date();
+  const resolvedStatus =
+    endTime <= now ? "completed" : startTime <= now ? "active" : input.status;
+
   const [created] = await db
     .insert(breakRequests)
     .values({
@@ -90,9 +102,15 @@ export const POST = async (req: Request) => {
       startTime,
       endTime,
       reason: input.reason || null,
-      status: input.status,
+      status: resolvedStatus,
     })
     .returning();
+
+  try {
+    await syncPlanNotifications(plan.id);
+  } catch (err) {
+    console.error("Failed to sync break notifications:", err);
+  }
 
   return NextResponse.json(
     { breakRequest: serializeBreakRow(created, plan.planDate, plan.timezone) },
