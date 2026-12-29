@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -60,11 +60,62 @@ const addMinutesToHHMM = (time: string, delta: number): string => {
   ).padStart(2, "0")}`;
 };
 
+const formatCountdown = (remainingMs: number): string => {
+  const totalSecs = Math.max(0, Math.floor(remainingMs / 1000));
+  const hrs = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+};
+
+const sendBrowserNotification = (title: string, body: string, tag: string) => {
+  if (typeof window === "undefined" || !("Notification" in window)) return;
+  if (Notification.permission !== "granted") return;
+
+  try {
+    new Notification(title, { body, tag });
+  } catch {
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker.ready
+        .then((reg) =>
+          reg.showNotification(title, {
+            body,
+            tag,
+            data: { url: "/breaks" },
+          }),
+        )
+        .catch(() => {});
+    }
+  }
+};
+
+const getEffectiveStatus = (
+  item: BreakRequestDTO,
+  nowMs: number | null,
+): BreakRequestDTO["status"] => {
+  if (
+    nowMs === null ||
+    item.status === "cancelled" ||
+    item.status === "completed"
+  ) {
+    return item.status;
+  }
+  const startMs = new Date(item.startTimeIso).getTime();
+  const endMs = new Date(item.endTimeIso).getTime();
+  if (nowMs >= endMs) return "completed";
+  if (nowMs >= startMs) return "active";
+  return item.status;
+};
+
 const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
   const [data, setData] = useState<BreaksPageData>(initialData);
   const [selectedDate, setSelectedDate] = useState(initialData.selectedDate);
   const [tab, setTab] = useState<"breaks" | "revisions">("breaks");
   const [loadingDate, setLoadingDate] = useState(false);
+  const [nowMs, setNowMs] = useState<number | null>(null);
 
   // Break request / edit form
   const [editingBreakId, setEditingBreakId] = useState<string | null>(null);
@@ -98,30 +149,161 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
     tone: "error" | "info";
   } | null>(null);
 
-  const loadDate = async (dateStr: string) => {
+  // Live timer refs to avoid stale closures and duplicate alerts
+  const breaksRef = useRef<BreakRequestDTO[]>(data.breaks);
+  const selectedDateRef = useRef<string>(selectedDate);
+  const alertedTransitionsRef = useRef<Set<string> | null>(null);
+  const syncingRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
+
+  useEffect(() => {
+    breaksRef.current = data.breaks;
+  }, [data.breaks]);
+
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
+
+  const loadDate = async (dateStr: string, options?: { silent?: boolean }) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
-    setLoadingDate(true);
-    setSelectedDate(dateStr);
-    window.history.replaceState(
-      null,
-      "",
-      `/breaks?date=${encodeURIComponent(dateStr)}`,
-    );
+    const silent = options?.silent ?? false;
+
+    if (!silent) {
+      setLoadingDate(true);
+      setSelectedDate(dateStr);
+      window.history.replaceState(
+        null,
+        "",
+        `/breaks?date=${encodeURIComponent(dateStr)}`,
+      );
+    }
+
     try {
       const res = await api.get<BreaksPageData>("/breaks", {
         params: { date: dateStr },
       });
       setData(res.data);
     } catch (err) {
-      setAlertState({
-        title: "Could Not Load Breaks",
-        description: getApiErrorMessage(err, "Failed to load break requests."),
-        tone: "error",
-      });
+      if (!silent) {
+        setAlertState({
+          title: "Could Not Load Breaks",
+          description: getApiErrorMessage(
+            err,
+            "Failed to load break requests.",
+          ),
+          tone: "error",
+        });
+      }
     } finally {
-      setLoadingDate(false);
+      if (!silent) setLoadingDate(false);
     }
   };
+
+  useEffect(() => {
+    const syncBreakClock = () => {
+      const now = Date.now();
+      setNowMs(now);
+
+      const items = breaksRef.current;
+
+      // On first mount, seed already-passed transitions so opening the page doesn't spam old alerts
+      if (alertedTransitionsRef.current === null) {
+        const seeded = new Set<string>();
+        for (const item of items) {
+          if (item.status === "cancelled") continue;
+          const startMs = new Date(item.startTimeIso).getTime();
+          const endMs = new Date(item.endTimeIso).getTime();
+          if (now >= startMs)
+            seeded.add(`start:${item.id}:${item.startTimeIso}`);
+          if (now >= endMs) seeded.add(`end:${item.id}:${item.endTimeIso}`);
+        }
+        alertedTransitionsRef.current = seeded;
+        return;
+      }
+
+      const alerted = alertedTransitionsRef.current;
+      let needsServerSync = false;
+
+      for (const item of items) {
+        if (item.status === "cancelled" || item.status === "completed") {
+          continue;
+        }
+
+        const startMs = new Date(item.startTimeIso).getTime();
+        const endMs = new Date(item.endTimeIso).getTime();
+        const startKey = `start:${item.id}:${item.startTimeIso}`;
+        const endKey = `end:${item.id}:${item.endTimeIso}`;
+        const label = item.reason ? `"${item.reason}"` : "Scheduled break";
+
+        if (now >= endMs) {
+          needsServerSync = true;
+          if (!alerted.has(endKey)) {
+            alerted.add(endKey);
+            alerted.add(startKey);
+            const title = "Break is over";
+            const description = `${label} ended at ${item.endTime}. Ready to get back on track?`;
+            setAlertState({ title, description, tone: "info" });
+            sendBrowserNotification(title, description, endKey);
+          }
+        } else if (now >= startMs) {
+          if (item.status !== "active") needsServerSync = true;
+          if (!alerted.has(startKey)) {
+            alerted.add(startKey);
+            const title = "Break started";
+            const description = `${label} runs until ${item.endTime}.`;
+            setAlertState({ title, description, tone: "info" });
+            sendBrowserNotification(title, description, startKey);
+          }
+        }
+      }
+
+      if (
+        needsServerSync &&
+        !syncingRef.current &&
+        now - lastSyncAtRef.current >= 5_000
+      ) {
+        syncingRef.current = true;
+        lastSyncAtRef.current = now;
+        void loadDate(selectedDateRef.current, { silent: true }).finally(() => {
+          syncingRef.current = false;
+        });
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncBreakClock();
+        const now = Date.now();
+        if (!syncingRef.current && now - lastSyncAtRef.current >= 5_000) {
+          syncingRef.current = true;
+          lastSyncAtRef.current = now;
+          void loadDate(selectedDateRef.current, { silent: true }).finally(
+            () => {
+              syncingRef.current = false;
+            },
+          );
+        }
+      }
+    };
+
+    syncBreakClock();
+    const interval = window.setInterval(syncBreakClock, 1_000);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, []);
+
+  const activeBreak = useMemo(() => {
+    if (nowMs === null) return null;
+    return (
+      data.breaks.find(
+        (item) => getEffectiveStatus(item, nowMs) === "active",
+      ) ?? null
+    );
+  }, [data.breaks, nowMs]);
 
   const loadBreakIntoForm = (item: BreakRequestDTO) => {
     setEditingBreakId(item.id);
@@ -193,7 +375,7 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
       setAlertState({
         title: "Break Saved",
         description:
-          "Saved as a break request without modifying scheduled blocks.",
+          "Saved as a break request without modifying scheduled blocks. It will still auto-start and stop on time.",
         tone: "info",
       });
     } catch (err) {
@@ -244,6 +426,22 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
     }
   };
 
+  const handleEndBreakNow = async (item: BreakRequestDTO) => {
+    setActionLoading(true);
+    try {
+      await api.patch(`/breaks/${item.id}`, { status: "completed" });
+      await loadDate(selectedDate, { silent: true });
+    } catch (err) {
+      setAlertState({
+        title: "Could Not End Break",
+        description: getApiErrorMessage(err, "Failed to complete break."),
+        tone: "error",
+      });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const confirmCancelBreak = async () => {
     if (!breakToCancel) return;
     setActionLoading(true);
@@ -286,7 +484,7 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight">
             Breaks & Rescheduling
           </h1>
@@ -297,25 +495,60 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
         </div>
 
         <div className="flex items-center gap-2">
-          <CalendarDays className="h-4 w-4 text-muted-foreground" />
+          <CalendarDays className="h-4 w-4 shrink-0 text-muted-foreground" />
           <Input
             type="date"
             value={selectedDate}
             onChange={(e) => loadDate(e.target.value)}
-            className="h-9 w-auto"
+            className="h-9 w-full min-w-0 max-w-full sm:w-auto"
           />
         </div>
       </div>
+
+      {/* Live Active Break Banner */}
+      {activeBreak && nowMs !== null && (
+        <Card className="border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/20">
+          <CardContent className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <Coffee className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+              <div className="min-w-0">
+                <p className="wrap-break-word text-sm font-semibold text-emerald-900 dark:text-emerald-100">
+                  Break in progress
+                  {activeBreak.reason ? ` · ${activeBreak.reason}` : ""}
+                </p>
+                <p className="text-xs text-emerald-800 tabular-nums dark:text-emerald-200/90">
+                  {activeBreak.startTime} – {activeBreak.endTime} ·{" "}
+                  {formatCountdown(
+                    new Date(activeBreak.endTimeIso).getTime() - nowMs,
+                  )}{" "}
+                  remaining
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="w-full shrink-0 sm:w-auto"
+              disabled={actionLoading}
+              onClick={() => handleEndBreakNow(activeBreak)}
+            >
+              <CheckCircle2 className="mr-1.5 h-4 w-4 text-emerald-600" />
+              End Break Now
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Request / Adjust Break Form */}
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <CardTitle>
                 {editingBreakId ? "Extend / Shorten Break" : "Request a Break"}
               </CardTitle>
-              <CardDescription>
+              <CardDescription className="wrap-break-word">
                 {data.plan
                   ? `Active window for ${formatDisplayDate(selectedDate)}: ${formatTimeShort(data.plan.availableStartTime)}–${formatTimeShort(data.plan.availableEndTime)} (${data.plan.activityCount} blocks).`
                   : `No daily plan exists for ${formatDisplayDate(selectedDate)} yet. You can still log a break or generate a plan in Planner.`}
@@ -338,32 +571,35 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
             )}
 
             <div className="grid gap-4 sm:grid-cols-3">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="brk-start">Break Start</Label>
                 <Input
                   id="brk-start"
                   type="time"
+                  className="w-full min-w-0 max-w-full"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
                   required
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="brk-end">Break End</Label>
                 <Input
                   id="brk-end"
                   type="time"
+                  className="w-full min-w-0 max-w-full"
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
                   required
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="brk-reason">Reason (optional)</Label>
                 <Input
                   id="brk-reason"
+                  className="w-full min-w-0"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="Lunch, errand, rest..."
@@ -421,7 +657,7 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
       </Card>
 
       {/* Tabs: Break History / Revision History */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           variant={tab === "breaks" ? "default" : "outline"}
@@ -459,13 +695,16 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
             ) : (
               <div className="space-y-2.5">
                 {data.breaks.map((item) => {
-                  const statusBadge = BREAK_STATUS_STYLES[item.status];
+                  const effectiveStatus = getEffectiveStatus(item, nowMs);
+                  const statusBadge = BREAK_STATUS_STYLES[effectiveStatus];
+                  const endMs = new Date(item.endTimeIso).getTime();
+
                   return (
                     <div
                       key={item.id}
                       className="flex flex-col gap-2 rounded-lg border p-3.5 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="space-y-1">
+                      <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium tabular-nums">
                             {item.startTime} – {item.endTime}
@@ -476,14 +715,31 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                           <Badge className={statusBadge.className}>
                             {statusBadge.label}
                           </Badge>
+                          {effectiveStatus === "active" && nowMs !== null && (
+                            <span className="text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-400">
+                              {formatCountdown(endMs - nowMs)} left
+                            </span>
+                          )}
                         </div>
-                        <p className="text-xs text-muted-foreground">
+                        <p className="wrap-break-word text-xs text-muted-foreground">
                           {formatDisplayDate(item.planDate)}
                           {item.reason ? ` · ${item.reason}` : ""}
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1">
+                        {effectiveStatus === "active" && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            disabled={actionLoading}
+                            title="End break now"
+                            aria-label="End break now"
+                            onClick={() => handleEndBreakNow(item)}
+                          >
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="icon"
@@ -493,17 +749,18 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                         >
                           <Pencil className="h-4 w-4" />
                         </Button>
-                        {item.status !== "cancelled" && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            title="Cancel break"
-                            aria-label="Cancel break"
-                            onClick={() => setBreakToCancel(item)}
-                          >
-                            <XCircle className="h-4 w-4 text-amber-600" />
-                          </Button>
-                        )}
+                        {effectiveStatus !== "cancelled" &&
+                          effectiveStatus !== "completed" && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              title="Cancel break"
+                              aria-label="Cancel break"
+                              onClick={() => setBreakToCancel(item)}
+                            >
+                              <XCircle className="h-4 w-4 text-amber-600" />
+                            </Button>
+                          )}
                         <Button
                           variant="ghost"
                           size="icon"
@@ -545,10 +802,10 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                     key={rev.id}
                     className="flex flex-col gap-2 rounded-lg border p-3.5 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge>Revision #{rev.revisionNumber}</Badge>
-                        <p className="text-sm font-medium">
+                        <p className="wrap-break-word text-sm font-medium">
                           {rev.changeReason}
                         </p>
                       </div>
@@ -562,6 +819,7 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                     <Button
                       variant="outline"
                       size="sm"
+                      className="shrink-0 self-start sm:self-auto"
                       onClick={() => setViewingRevision(rev)}
                     >
                       <Eye className="mr-1.5 h-4 w-4" />
@@ -585,7 +843,7 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Review Revised Schedule</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="wrap-break-word">
               {preview &&
                 `Break ${preview.requestedBreak.startTime}–${preview.requestedBreak.endTime} (${formatMinutes(preview.requestedBreak.durationMinutes)})${preview.requestedBreak.reason ? ` · ${preview.requestedBreak.reason}` : ""}. Nothing changes until you approve.`}
             </DialogDescription>
@@ -619,7 +877,7 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                 <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
                   <div className="flex items-start gap-2">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <p className="font-semibold">
                         {preview.deferred.length} item(s) overflow past{" "}
                         {preview.windowEnd}
@@ -632,7 +890,7 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                       </p>
                       <ul className="list-disc pl-4 pt-1">
                         {preview.deferred.map((item) => (
-                          <li key={item.id}>
+                          <li key={item.id} className="wrap-break-word">
                             {item.title} ({formatMinutes(item.remainingMinutes)}{" "}
                             {item.fullyDeferred ? "deferred" : "remaining"})
                           </li>
@@ -653,13 +911,13 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                     {preview.preserved.map((item) => (
                       <div
                         key={item.sourceId}
-                        className="flex items-center justify-between rounded-md border bg-muted/30 px-3 py-2 text-xs"
+                        className="flex flex-col gap-1 rounded-md border bg-muted/30 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
                       >
-                        <span className="inline-flex items-center gap-1.5 font-medium">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                          {item.title}
+                        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          <span className="wrap-break-word">{item.title}</span>
                         </span>
-                        <span className="tabular-nums text-muted-foreground">
+                        <span className="shrink-0 tabular-nums text-muted-foreground">
                           {item.startTime}–{item.endTime} ·{" "}
                           {ACTIVITY_STATUS_STYLES[item.status].label}
                         </span>
@@ -688,19 +946,21 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                           key={`${item.sourceId}-${item.scheduledStart}`}
                           className={
                             isBreak
-                              ? "flex items-center justify-between rounded-md border border-dashed bg-muted/40 px-3 py-2 text-xs"
-                              : "flex items-center justify-between rounded-md border px-3 py-2 text-xs"
+                              ? "flex flex-col gap-1 rounded-md border border-dashed bg-muted/40 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                              : "flex flex-col gap-1 rounded-md border px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
                           }
                         >
-                          <span className="inline-flex items-center gap-1.5 font-medium">
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
                             {isBreak ? (
-                              <Coffee className="h-3.5 w-3.5 text-muted-foreground" />
+                              <Coffee className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                             ) : (
-                              <Clock className="h-3.5 w-3.5 text-primary" />
+                              <Clock className="h-3.5 w-3.5 shrink-0 text-primary" />
                             )}
-                            {item.title}
+                            <span className="wrap-break-word">
+                              {item.title}
+                            </span>
                           </span>
-                          <span className="tabular-nums text-muted-foreground">
+                          <span className="shrink-0 tabular-nums text-muted-foreground">
                             {item.startTime}–{item.endTime} (
                             {formatMinutes(item.durationMinutes)})
                           </span>
@@ -750,14 +1010,14 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
             <DialogTitle>
               Revision #{viewingRevision?.revisionNumber}
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="wrap-break-word">
               {viewingRevision?.changeReason}
             </DialogDescription>
           </DialogHeader>
 
           {viewingRevision && (
             <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Before ({viewingRevision.previousSchedule.length})
                 </p>
@@ -771,7 +1031,9 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                       key={`prev-${idx}-${item.scheduledStart}`}
                       className="rounded-md border p-2.5 text-xs"
                     >
-                      <p className="font-medium">{item.title}</p>
+                      <p className="wrap-break-word font-medium">
+                        {item.title}
+                      </p>
                       <p className="text-muted-foreground tabular-nums">
                         {formatTimeInZone(item.scheduledStart, data.timezone)}–
                         {formatTimeInZone(item.scheduledEnd, data.timezone)} ·{" "}
@@ -783,7 +1045,7 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                 )}
               </div>
 
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   After ({viewingRevision.revisedSchedule.length})
                 </p>
@@ -797,7 +1059,9 @@ const BreaksClient = ({ initialData }: { initialData: BreaksPageData }) => {
                       key={`rev-${idx}-${item.scheduledStart}`}
                       className="rounded-md border border-primary/30 bg-primary/5 p-2.5 text-xs"
                     >
-                      <p className="font-medium">{item.title}</p>
+                      <p className="wrap-break-word font-medium">
+                        {item.title}
+                      </p>
                       <p className="text-muted-foreground tabular-nums">
                         {formatTimeInZone(item.scheduledStart, data.timezone)}–
                         {formatTimeInZone(item.scheduledEnd, data.timezone)} ·{" "}
