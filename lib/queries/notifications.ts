@@ -7,17 +7,27 @@ import {
 import * as webpush from "web-push";
 import { db } from "@/db";
 import {
+  breakRequests,
+  courses,
   dailyPlans,
   type ExpoReceiptRef,
   pushSubscriptions,
   scheduledActivities,
   scheduledNotifications,
+  studySessions,
 } from "@/db/schema";
+import { computeElapsedSeconds } from "../domain/timer";
+import {
+  ACTIVITY_TYPE_LABELS,
+  type ActivityType,
+  formatMinutes,
+} from "../format";
 import { formatTimeInZone } from "../timezone";
 
 const MAX_ATTEMPTS = 3;
 const BATCH_SIZE = 25;
 const STUDY_REMINDER_LEAD_MS = 5 * 60_000;
+const REPEAT_SESSION_KEY_RE = /^session:([^:]+):repeat:(\d+):(\d+)$/;
 
 interface ClaimedNotification {
   id: string;
@@ -25,6 +35,7 @@ interface ClaimedNotification {
   title: string;
   body: string;
   targetUrl: string;
+  dedupeKey: string;
   attempts: number;
 }
 
@@ -100,6 +111,7 @@ const claimDueNotifications = async (): Promise<ClaimedNotification[]> => {
       sn.title,
       sn.body,
       sn.target_url,
+      sn.dedupe_key,
       sn.attempts
   `);
 
@@ -109,6 +121,7 @@ const claimDueNotifications = async (): Promise<ClaimedNotification[]> => {
     title: string;
     body: string;
     target_url: string;
+    dedupe_key: string;
     attempts: number;
   }>;
 
@@ -118,6 +131,7 @@ const claimDueNotifications = async (): Promise<ClaimedNotification[]> => {
     title: row.title,
     body: row.body,
     targetUrl: row.target_url,
+    dedupeKey: row.dedupe_key,
     attempts: Number(row.attempts),
   }));
 };
@@ -129,6 +143,79 @@ const pruneSubscriptions = async (ids: Set<string>): Promise<number> => {
     .delete(pushSubscriptions)
     .where(inArray(pushSubscriptions.id, idList));
   return idList.length;
+};
+
+const resolveSessionNotificationLabel = async (
+  session: typeof studySessions.$inferSelect,
+): Promise<string> => {
+  if (session.scheduledActivityId) {
+    const [activity] = await db
+      .select({ title: scheduledActivities.title })
+      .from(scheduledActivities)
+      .where(eq(scheduledActivities.id, session.scheduledActivityId))
+      .limit(1);
+    if (activity?.title) return activity.title;
+  }
+
+  if (session.courseId) {
+    const [course] = await db
+      .select({ name: courses.name })
+      .from(courses)
+      .where(eq(courses.id, session.courseId))
+      .limit(1);
+    if (course?.name) return course.name;
+  }
+
+  return ACTIVITY_TYPE_LABELS[
+    session.activityType as Exclude<ActivityType, "break">
+  ];
+};
+
+const scheduleNextRepeatingSessionAlert = async (dedupeKey: string) => {
+  const match = REPEAT_SESSION_KEY_RE.exec(dedupeKey);
+  if (!match) return;
+
+  const sessionId = match[1];
+  const intervalMinutes = Number(match[2]);
+  const scheduledMs = Number(match[3]);
+  if (!Number.isFinite(intervalMinutes) || intervalMinutes <= 0) return;
+
+  // Never override if the user changed alert settings while this notification was sending
+  const [existingPending] = await db
+    .select({ id: scheduledNotifications.id })
+    .from(scheduledNotifications)
+    .where(
+      and(
+        eq(scheduledNotifications.status, "pending"),
+        like(scheduledNotifications.dedupeKey, `session:${sessionId}:%`),
+      ),
+    )
+    .limit(1);
+
+  if (existingPending) return;
+
+  const [session] = await db
+    .select()
+    .from(studySessions)
+    .where(eq(studySessions.id, sessionId))
+    .limit(1);
+
+  if (!session || session.status !== "running") return;
+
+  const referenceNow = new Date(
+    Math.max(Date.now(), Number.isFinite(scheduledMs) ? scheduledMs : 0),
+  );
+  const elapsedSeconds = computeElapsedSeconds(session, referenceNow);
+  const label = await resolveSessionNotificationLabel(session);
+
+  await scheduleSessionTargetNotification({
+    sessionId: session.id,
+    label,
+    targetMinutes: intervalMinutes,
+    repeat: true,
+    elapsedSeconds,
+    now: referenceNow,
+  });
 };
 
 export const dispatchDueNotifications = async (): Promise<DispatchSummary> => {
@@ -165,6 +252,11 @@ export const dispatchDueNotifications = async (): Promise<DispatchSummary> => {
         })
         .where(eq(scheduledNotifications.id, notification.id));
       summary.sent += 1;
+      try {
+        await scheduleNextRepeatingSessionAlert(notification.dedupeKey);
+      } catch (err) {
+        console.error("Failed to queue next repeating session alert:", err);
+      }
       continue;
     }
 
@@ -285,6 +377,12 @@ export const dispatchDueNotifications = async (): Promise<DispatchSummary> => {
         })
         .where(eq(scheduledNotifications.id, notification.id));
       summary.sent += 1;
+
+      try {
+        await scheduleNextRepeatingSessionAlert(notification.dedupeKey);
+      } catch (err) {
+        console.error("Failed to queue next repeating session alert:", err);
+      }
     } else {
       const shouldFail = notification.attempts >= MAX_ATTEMPTS;
       await db
@@ -438,61 +536,206 @@ export const syncPlanNotifications = async (
   // Clear stale pending alerts for this plan before queueing the updated schedule
   await cancelPlanNotifications(dailyPlanId);
 
-  const activities = await db
-    .select({
-      id: scheduledActivities.id,
-      title: scheduledActivities.title,
-      activityType: scheduledActivities.activityType,
-      scheduledStart: scheduledActivities.scheduledStart,
-      scheduledEnd: scheduledActivities.scheduledEnd,
-      status: scheduledActivities.status,
-    })
-    .from(scheduledActivities)
-    .where(eq(scheduledActivities.dailyPlanId, dailyPlanId));
+  const [activities, breaks] = await Promise.all([
+    db
+      .select({
+        id: scheduledActivities.id,
+        title: scheduledActivities.title,
+        activityType: scheduledActivities.activityType,
+        scheduledStart: scheduledActivities.scheduledStart,
+        scheduledEnd: scheduledActivities.scheduledEnd,
+        status: scheduledActivities.status,
+      })
+      .from(scheduledActivities)
+      .where(eq(scheduledActivities.dailyPlanId, dailyPlanId)),
+    db
+      .select({
+        id: breakRequests.id,
+        startTime: breakRequests.startTime,
+        endTime: breakRequests.endTime,
+        reason: breakRequests.reason,
+        status: breakRequests.status,
+      })
+      .from(breakRequests)
+      .where(
+        and(
+          eq(breakRequests.dailyPlanId, dailyPlanId),
+          inArray(breakRequests.status, ["pending", "approved", "active"]),
+        ),
+      ),
+  ]);
 
   const nowMs = Date.now();
+  const scheduledKeys = new Set<string>();
+  const breakStartTimes = new Set<number>();
   let scheduled = 0;
 
-  for (const activity of activities) {
-    if (activity.activityType === "break") {
-      if (activity.status !== "pending" && activity.status !== "in_progress") {
-        continue;
-      }
+  const queueBreakAlerts = async (
+    label: string,
+    startTime: Date,
+    endTime: Date,
+  ) => {
+    const startMs = startTime.getTime();
+    const endMs = endTime.getTime();
+    breakStartTimes.add(startMs);
 
-      const endMs = activity.scheduledEnd.getTime();
-      if (endMs <= nowMs) continue;
+    const startKey = `plan:${dailyPlanId}:break-start:${startMs}`;
+    if (startMs > nowMs && !scheduledKeys.has(startKey)) {
+      scheduledKeys.add(startKey);
+      await enqueueNotification({
+        type: "custom",
+        title: "Break started",
+        body: `${label} runs until ${formatTimeInZone(endTime, plan.timezone)}.`,
+        targetUrl: "/breaks",
+        scheduledFor: startTime,
+        dedupeKey: startKey,
+      });
+      scheduled += 1;
+    }
 
+    const endKey = `plan:${dailyPlanId}:break-end:${endMs}`;
+    if (endMs > nowMs && !scheduledKeys.has(endKey)) {
+      scheduledKeys.add(endKey);
       await enqueueNotification({
         type: "break_ending",
         title: "Break is over",
-        body: `"${activity.title}" ended at ${formatTimeInZone(activity.scheduledEnd, plan.timezone)}. Ready to get back on track?`,
+        body: `${label} ended at ${formatTimeInZone(endTime, plan.timezone)}. Ready to get back on track?`,
         targetUrl: "/tracker",
-        scheduledFor: activity.scheduledEnd,
-        dedupeKey: `plan:${dailyPlanId}:break:${activity.id}:${endMs}`,
+        scheduledFor: endTime,
+        dedupeKey: endKey,
       });
       scheduled += 1;
+    }
+  };
+
+  // Queue alerts for break activities in the daily plan
+  for (const activity of activities) {
+    if (activity.activityType !== "break") continue;
+    if (activity.status !== "pending" && activity.status !== "in_progress") {
       continue;
     }
+    await queueBreakAlerts(
+      `"${activity.title}"`,
+      activity.scheduledStart,
+      activity.scheduledEnd,
+    );
+  }
 
-    if (activity.status !== "pending") continue;
+  // Queue alerts for break_requests (including "Save Break Only" rows not in scheduled_activities)
+  for (const br of breaks) {
+    const label = br.reason ? `"${br.reason}"` : "Scheduled break";
+    await queueBreakAlerts(label, br.startTime, br.endTime);
+  }
+
+  // Queue reminders & completion alerts for study blocks
+  for (const activity of activities) {
+    if (activity.activityType === "break") continue;
 
     const startMs = activity.scheduledStart.getTime();
-    if (startMs <= nowMs) continue;
+    const endMs = activity.scheduledEnd.getTime();
 
-    const leadMs = startMs - STUDY_REMINDER_LEAD_MS;
-    const triggerAt = new Date(leadMs > nowMs ? leadMs : startMs);
-    const startLabel = formatTimeInZone(activity.scheduledStart, plan.timezone);
+    if (activity.status === "pending" && startMs > nowMs) {
+      const leadMs = startMs - STUDY_REMINDER_LEAD_MS;
+      const triggerAt = new Date(leadMs > nowMs ? leadMs : startMs);
+      const startLabel = formatTimeInZone(
+        activity.scheduledStart,
+        plan.timezone,
+      );
 
-    await enqueueNotification({
-      type: "study_block_reminder",
-      title: leadMs > nowMs ? "Up next in 5 minutes" : "Study block starting",
-      body: `${activity.title} starts at ${startLabel}.`,
-      targetUrl: "/tracker",
-      scheduledFor: triggerAt,
-      dedupeKey: `plan:${dailyPlanId}:block:${activity.id}:${triggerAt.getTime()}`,
-    });
-    scheduled += 1;
+      await enqueueNotification({
+        type: "study_block_reminder",
+        title: leadMs > nowMs ? "Up next in 5 minutes" : "Study block starting",
+        body: `${activity.title} starts at ${startLabel}.`,
+        targetUrl: "/tracker",
+        scheduledFor: triggerAt,
+        dedupeKey: `plan:${dailyPlanId}:block:${activity.id}:${triggerAt.getTime()}`,
+      });
+      scheduled += 1;
+    }
+
+    if (
+      (activity.status === "pending" || activity.status === "in_progress") &&
+      endMs > nowMs &&
+      !breakStartTimes.has(endMs)
+    ) {
+      const endLabel = formatTimeInZone(activity.scheduledEnd, plan.timezone);
+      await enqueueNotification({
+        type: "custom",
+        title: "Study block finished",
+        body: `"${activity.title}" reached its end time (${endLabel}). Mark it completed or take a break.`,
+        targetUrl: "/tracker",
+        scheduledFor: activity.scheduledEnd,
+        dedupeKey: `plan:${dailyPlanId}:block-end:${activity.id}:${endMs}`,
+      });
+      scheduled += 1;
+    }
   }
 
   return { scheduled };
+};
+
+export const cancelSessionNotifications = async (sessionId: string) => {
+  await db
+    .delete(scheduledNotifications)
+    .where(
+      and(
+        eq(scheduledNotifications.status, "pending"),
+        like(scheduledNotifications.dedupeKey, `session:${sessionId}:%`),
+      ),
+    );
+};
+
+export const scheduleSessionTargetNotification = async (params: {
+  sessionId: string;
+  label: string;
+  targetMinutes: number;
+  repeat?: boolean;
+  elapsedSeconds?: number;
+  now?: Date;
+}) => {
+  await cancelSessionNotifications(params.sessionId);
+
+  const now = params.now ?? new Date();
+  const repeat = Boolean(params.repeat);
+  const intervalSeconds = params.targetMinutes * 60;
+  const elapsed = Math.max(0, Math.floor(params.elapsedSeconds ?? 0));
+
+  let scheduledFor: Date;
+  let milestoneMinutes: number;
+
+  if (repeat) {
+    const nextIndex = Math.floor(elapsed / intervalSeconds) + 1;
+    const remainingSeconds = nextIndex * intervalSeconds - elapsed;
+    scheduledFor = new Date(now.getTime() + remainingSeconds * 1000);
+    milestoneMinutes = nextIndex * params.targetMinutes;
+  } else {
+    const remainingSeconds = intervalSeconds - elapsed;
+    if (remainingSeconds <= 0) {
+      return null;
+    }
+    scheduledFor = new Date(now.getTime() + remainingSeconds * 1000);
+    milestoneMinutes = params.targetMinutes;
+  }
+
+  if (scheduledFor.getTime() <= now.getTime()) {
+    return null;
+  }
+
+  const kind = repeat ? "repeat" : "target";
+  const dedupeKey = `session:${params.sessionId}:${kind}:${params.targetMinutes}:${scheduledFor.getTime()}`;
+
+  await enqueueNotification({
+    type: "custom",
+    title: repeat
+      ? `Check-in: ${formatMinutes(milestoneMinutes)} reached`
+      : "Session target reached",
+    body: repeat
+      ? `You hit ${formatMinutes(milestoneMinutes)} on ${params.label}. Stretch, hydrate, or take a quick break — timer keeps running.`
+      : `You reached ${formatMinutes(milestoneMinutes)} on ${params.label}. Pause for a break or keep studying.`,
+    targetUrl: "/tracker",
+    scheduledFor,
+    dedupeKey,
+  });
+
+  return scheduledFor;
 };
