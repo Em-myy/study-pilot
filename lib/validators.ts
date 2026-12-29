@@ -123,6 +123,10 @@ export const generateDailyPlanSchema = z
     focusBlockDuration: z.coerce.number().int().min(15).max(180).optional(),
     defaultBreakDuration: z.coerce.number().int().min(0).max(180).optional(),
     replaceExisting: z.boolean().optional().default(false),
+    courseIds: z
+      .array(uuidSchema)
+      .min(1, "Select at least one course to generate a schedule.")
+      .optional(),
   })
   .refine((v) => v.availableEndTime > v.availableStartTime, {
     message: "End time must be after start time.",
@@ -178,11 +182,15 @@ export const startSessionSchema = z.object({
   scheduledActivityId: uuidSchema.nullable().optional(),
   courseId: uuidSchema.nullable().optional(),
   activityType: studyActivityTypeSchema,
+  targetMinutes: z.coerce.number().int().min(1).max(480).nullable().optional(),
+  targetRepeat: z.boolean().optional().default(false),
 });
 
 export const sessionActionSchema = z.object({
-  action: z.enum(["pause", "resume", "stop", "cancel"]),
+  action: z.enum(["pause", "resume", "stop", "cancel", "set_target"]),
   markActivityCompleted: z.boolean().optional(),
+  targetMinutes: z.coerce.number().int().min(1).max(480).nullable().optional(),
+  targetRepeat: z.boolean().optional().default(false),
 });
 
 export const createBreakSchema = z
