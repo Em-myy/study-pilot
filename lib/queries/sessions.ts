@@ -1,9 +1,10 @@
-import { asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, ne, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   courses,
   dailyPlans,
   scheduledActivities,
+  scheduledNotifications,
   studySessions,
 } from "@/db/schema";
 import type { ActivityType, SessionStatus } from "../format";
@@ -11,10 +12,15 @@ import { getAppSettings } from "./settings";
 import { computeElapsedSeconds } from "../domain/timer";
 import { formatTimeInZone, getTodayInTimeZone } from "../timezone";
 
+const SESSION_ALERT_KEY_RE =
+  /^session:([^:]+):(repeat|target):(?:(\d+):)?(\d+)$/;
+
 export interface StudySessionDTO {
   id: string;
   scheduledActivityId: string | null;
   activityTitle: string | null;
+  activityScheduledStart?: string | null;
+  activityScheduledEnd?: string | null;
   courseId: string | null;
   courseName: string | null;
   activityType: Exclude<ActivityType, "break">;
@@ -24,6 +30,9 @@ export interface StudySessionDTO {
   durationSeconds: number;
   accumulatedSeconds: number;
   elapsedSeconds: number;
+  targetEndsAt?: string | null;
+  targetIntervalMinutes?: number | null;
+  targetRepeat?: boolean;
   status: SessionStatus;
 }
 
@@ -35,6 +44,8 @@ export interface TrackerActivityOption {
   activityType: Exclude<ActivityType, "break">;
   startTime: string;
   endTime: string;
+  scheduledStartIso?: string;
+  scheduledEndIso?: string;
   status: "pending" | "in_progress" | "completed" | "skipped" | "postponed";
 }
 
@@ -83,13 +94,21 @@ export const serializeSessions = async (
       rows.map((r) => r.courseId).filter((id): id is string => Boolean(id)),
     ),
   );
+  const runningIds = rows
+    .filter((r) => r.status === "running")
+    .map((r) => r.id);
+  const targetConditions = runningIds.map((id) =>
+    like(scheduledNotifications.dedupeKey, `session:${id}:%`),
+  );
 
-  const [activityRows, courseRows] = await Promise.all([
+  const [activityRows, courseRows, pendingTargetRows] = await Promise.all([
     activityIds.length > 0
       ? db
           .select({
             id: scheduledActivities.id,
             title: scheduledActivities.title,
+            scheduledStart: scheduledActivities.scheduledStart,
+            scheduledEnd: scheduledActivities.scheduledEnd,
           })
           .from(scheduledActivities)
           .where(inArray(scheduledActivities.id, activityIds))
@@ -100,28 +119,78 @@ export const serializeSessions = async (
           .from(courses)
           .where(inArray(courses.id, courseIds))
       : Promise.resolve([]),
+    targetConditions.length > 0
+      ? db
+          .select({
+            dedupeKey: scheduledNotifications.dedupeKey,
+            scheduledFor: scheduledNotifications.scheduledFor,
+          })
+          .from(scheduledNotifications)
+          .where(
+            and(
+              eq(scheduledNotifications.status, "pending"),
+              targetConditions.length === 1
+                ? targetConditions[0]
+                : or(...targetConditions),
+            ),
+          )
+      : Promise.resolve([]),
   ]);
 
-  const activityMap = new Map(activityRows.map((a) => [a.id, a.title]));
+  const activityMap = new Map(activityRows.map((a) => [a.id, a]));
   const courseMap = new Map(courseRows.map((c) => [c.id, c.name]));
+  const targetAlertMap = new Map<
+    string,
+    { scheduledFor: Date; intervalMinutes: number | null; repeat: boolean }
+  >();
 
-  return rows.map((row) => ({
-    id: row.id,
-    scheduledActivityId: row.scheduledActivityId,
-    activityTitle: row.scheduledActivityId
+  for (const notif of pendingTargetRows) {
+    const match = SESSION_ALERT_KEY_RE.exec(notif.dedupeKey);
+    if (!match) continue;
+    const sessionId = match[1];
+    const repeat = match[2] === "repeat";
+    const rawInterval = match[3] ? Number(match[3]) : null;
+    const intervalMinutes =
+      rawInterval !== null && Number.isFinite(rawInterval) && rawInterval > 0
+        ? rawInterval
+        : null;
+    const current = targetAlertMap.get(sessionId);
+    if (!current || notif.scheduledFor < current.scheduledFor) {
+      targetAlertMap.set(sessionId, {
+        scheduledFor: notif.scheduledFor,
+        intervalMinutes,
+        repeat,
+      });
+    }
+  }
+
+  return rows.map((row) => {
+    const linked = row.scheduledActivityId
       ? (activityMap.get(row.scheduledActivityId) ?? null)
-      : null,
-    courseId: row.courseId,
-    courseName: row.courseId ? (courseMap.get(row.courseId) ?? null) : null,
-    activityType: row.activityType as Exclude<ActivityType, "break">,
-    startedAt: row.startedAt.toISOString(),
-    lastResumedAt: row.lastResumedAt?.toISOString() ?? null,
-    endedAt: row.endedAt?.toISOString() ?? null,
-    durationSeconds: row.durationSeconds,
-    accumulatedSeconds: row.accumulatedSeconds,
-    elapsedSeconds: computeElapsedSeconds(row, now),
-    status: row.status,
-  }));
+      : null;
+    const targetAlert = targetAlertMap.get(row.id) ?? null;
+
+    return {
+      id: row.id,
+      scheduledActivityId: row.scheduledActivityId,
+      activityTitle: linked?.title ?? null,
+      activityScheduledStart: linked?.scheduledStart.toISOString() ?? null,
+      activityScheduledEnd: linked?.scheduledEnd.toISOString() ?? null,
+      courseId: row.courseId,
+      courseName: row.courseId ? (courseMap.get(row.courseId) ?? null) : null,
+      activityType: row.activityType as Exclude<ActivityType, "break">,
+      startedAt: row.startedAt.toISOString(),
+      lastResumedAt: row.lastResumedAt?.toISOString() ?? null,
+      endedAt: row.endedAt?.toISOString() ?? null,
+      durationSeconds: row.durationSeconds,
+      accumulatedSeconds: row.accumulatedSeconds,
+      elapsedSeconds: computeElapsedSeconds(row, now),
+      targetEndsAt: targetAlert?.scheduledFor.toISOString() ?? null,
+      targetIntervalMinutes: targetAlert?.intervalMinutes ?? null,
+      targetRepeat: targetAlert?.repeat ?? false,
+      status: row.status,
+    };
+  });
 };
 
 export const getActiveSessionRow = async (): Promise<
@@ -187,6 +256,8 @@ export const getTrackerInitialData = async (): Promise<TrackerInitialData> => {
       activityType: a.activityType as Exclude<ActivityType, "break">,
       startTime: formatTimeInZone(a.scheduledStart, planTz),
       endTime: formatTimeInZone(a.scheduledEnd, planTz),
+      scheduledStartIso: a.scheduledStart.toISOString(),
+      scheduledEndIso: a.scheduledEnd.toISOString(),
       status: a.status,
     }));
 
